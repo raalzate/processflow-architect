@@ -81,6 +81,16 @@ function buildMcpServer(focusScope: string | null = null, agent = "Agente"): Mcp
   return server;
 }
 
+/** La cabecera del agente viaja codificada (sólo Latin-1 cabe en HTTP); una mal formada se usa tal cual. */
+function decodificar(valor: string | undefined): string | undefined {
+  if (!valor) return valor;
+  try {
+    return decodeURIComponent(valor);
+  } catch {
+    return valor;
+  }
+}
+
 /** Lee y parsea el body JSON de la petición (undefined si falta o es inválido). */
 function readJsonBody(req: http.IncomingMessage): Promise<unknown | undefined> {
   return new Promise((resolve) => {
@@ -131,7 +141,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   const cabecera = req.headers["x-processflow-agent"];
   const server = buildMcpServer(
     alcanceDeUrl(url),
-    nombreDeAgente({ agente: Array.isArray(cabecera) ? cabecera[0] : cabecera, userAgent: req.headers["user-agent"] })
+    nombreDeAgente({ agente: decodificar(Array.isArray(cabecera) ? cabecera[0] : cabecera), userAgent: req.headers["user-agent"] })
   );
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {

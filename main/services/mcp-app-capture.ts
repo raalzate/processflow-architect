@@ -68,7 +68,10 @@ export async function captureScreenFromApp(windowId?: number): Promise<CapturaPa
     return { ok: false, error: "La app no está abierta: no hay pantalla que capturar. Pedile al usuario que abra Processflow Architect." };
   }
   // #756: una imagen de la ventana también saca el contenido de una copia prestada.
-  if (getAppState(win.webContents.id)?.sealed) return { ok: false, error: SEALED_PROJECT_ERROR };
+  const estado = getAppState(win.webContents.id);
+  if (estado?.sealed) return { ok: false, error: SEALED_PROJECT_ERROR };
+  // Sin retrato publicado no se sabe si el proyecto está sellado: se niega, no se supone.
+  if (!estado) return { ok: false, error: "La app todavía está cargando y no publicó su estado. Volvé a pedir la pantalla en un momento." };
   try {
     const imagen = await win.webContents.capturePage();
     const real = imagen.getSize();

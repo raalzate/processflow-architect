@@ -20,10 +20,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { registerProcessflowTools } from "./mcp-tools";
 import {
-  cambioDeLista,
   configDirecta,
   elegirDestino,
   instruccionesDelPuente,
@@ -36,6 +35,12 @@ import { nombreDeAgente } from "../../src/lib/mcp/agent-presence";
 const CONEXION_MS = 1500;
 /** Cada cuánto se mira si la app apareció o se fue, para avisar sin esperar una llamada. */
 const SONDEO_MS = 5000;
+/**
+ * Plazo de una llamada reenviada a la app. El del SDK (60 s) corta las acciones
+ * que esperan una confirmación del humano; diez minutos no cortan a nadie y
+ * tampoco dejan una sesión colgada para siempre.
+ */
+const LLAMADA_MS = 600_000;
 
 export interface DirectOptions extends ConfigDirecta {
   /**
@@ -60,7 +65,9 @@ async function conectarPorHttp(port: number, agent: string): Promise<Client | nu
   const client = new Client({ name: "processflow-direct", version: "0.1.0" });
   const transport = new StreamableHTTPClientTransport(new URL(urlDeApp(port)), {
     // El nombre del cliente real viaja a la app: es el del cursor en el lienzo.
-    requestInit: { headers: { "x-processflow-agent": agent } },
+    // Codificado: una cabecera HTTP sólo lleva Latin-1 y un nombre con otra cosa
+    // hacía fallar la conexión entera, sin aviso.
+    requestInit: { headers: { "x-processflow-agent": encodeURIComponent(agent) } },
   });
   try {
     await conPlazo(client.connect(transport), CONEXION_MS);
@@ -96,6 +103,13 @@ export async function createDirectServer(opts: DirectOptions): Promise<{ server:
   const agente = () => nombreDeAgente({ agente: server.getClientVersion()?.name });
   const conectar = opts.connectApp ?? ((agent: string) => conectarPorHttp(opts.port, agent));
 
+  const soltar = () => {
+    const viejo = app;
+    app = null;
+    void viejo?.close().catch(() => {});
+  };
+  let conectando: Promise<Client | null> | null = null;
+
   /** La app, si está. Un cliente que dejó de contestar se descarta y se reintenta. */
   const appViva = async (): Promise<Client | null> => {
     if (app) {
@@ -103,11 +117,14 @@ export async function createDirectServer(opts: DirectOptions): Promise<{ server:
         await conPlazo(app.ping(), CONEXION_MS);
         return app;
       } catch {
-        void app.close().catch(() => {});
-        app = null;
+        soltar();
       }
     }
-    app = await conectar(agente());
+    // Una sola conexión en curso: dos llamadas simultáneas no abren dos clientes.
+    conectando ??= conectar(agente()).finally(() => {
+      conectando = null;
+    });
+    app = await conectando;
     return app;
   };
 
@@ -115,25 +132,30 @@ export async function createDirectServer(opts: DirectOptions): Promise<{ server:
     const remoto = await appViva();
     if (remoto) {
       try {
-        return await remoto.listTools();
+        return { viva: true, lista: await remoto.listTools() };
       } catch {
-        app = null;
+        soltar();
       }
     }
-    return local.listTools();
+    return { viva: false, lista: await local.listTools() };
   };
 
-  /** Avisa al cliente si lo que puede llamar cambió desde la última vez que miró. */
-  const avisarSiCambio = async () => {
-    const nombres = (await listar()).tools.map((t) => t.name);
-    const cambio = cambioDeLista(ultimaLista, nombres);
-    ultimaLista = nombres;
+  /**
+   * Avisa al cliente cuando la app aparece o se va: es lo único que cambia lo que
+   * puede llamar. Sondea con `ping`, no con `tools/list`: la app arma un servidor
+   * nuevo por petición y listar cada 5 s sería trabajo para nada.
+   */
+  let vivaAntes: boolean | null = null;
+  const sondear = async () => {
+    const viva = Boolean(await appViva());
+    const cambio = vivaAntes !== null && viva !== vivaAntes;
+    vivaAntes = viva;
     if (cambio) await server.sendToolListChanged().catch(() => {});
   };
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const lista = await listar();
-    ultimaLista = lista.tools.map((t) => t.name);
+    const { viva, lista } = await listar();
+    vivaAntes = viva;
     return lista;
   });
 
@@ -146,11 +168,13 @@ export async function createDirectServer(opts: DirectOptions): Promise<{ server:
     }
     if (destino.destino === "app") {
       try {
-        // Las acciones sobre la app esperan al humano (confirmaciones): sin plazo corto.
-        return await remoto!.callTool({ name, arguments: args });
+        return await remoto!.callTool({ name, arguments: args }, undefined, { timeout: LLAMADA_MS });
       } catch (e) {
-        app = null;
-        void avisarSiCambio();
+        // Un error de PROTOCOLO es la respuesta de la app (argumentos inválidos,
+        // herramienta desconocida): se devuelve tal cual, la app sigue ahí.
+        if (e instanceof McpError && e.code !== -32001 && e.code !== -32000) throw e;
+        soltar();
+        void sondear().catch(() => {});
         return {
           content: [
             {
@@ -165,8 +189,13 @@ export async function createDirectServer(opts: DirectOptions): Promise<{ server:
     return local.callTool({ name, arguments: args });
   });
 
-  const sondeo = setInterval(() => void avisarSiCambio().catch(() => {}), opts.sondeoMs ?? SONDEO_MS);
-  sondeo.unref?.();
+  // El sondeo arranca cuando el cliente ya se presentó: antes no hay nombre que
+  // mandarle a la app, y el cursor quedaría como «Agente» toda la sesión.
+  let sondeo: ReturnType<typeof setInterval> | undefined;
+  server.oninitialized = () => {
+    sondeo = setInterval(() => void sondear().catch(() => {}), opts.sondeoMs ?? SONDEO_MS);
+    sondeo.unref?.();
+  };
 
   return {
     server,

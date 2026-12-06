@@ -238,8 +238,10 @@ CollaborationContext.announceAgent(nombre, vista, objetivo)
 
 El nombre del agente: el servidor directo manda el `clientInfo.name` del cliente en la cabecera
 `x-processflow-agent`; por HTTP puro se usa el producto del `User-Agent`; el Constructor del
-panel de IA se llama «Constructor». Límite conocido: en la sala, la presencia de un agente dura
-lo que la de cualquier sesión sin latido (8 s, `livePresence`), menos que los 15 s locales.
+panel de IA se llama «Constructor». En la sala el agente **late** cada 2,5 s mientras vive, como
+una persona: sin latido el motor lo olvida a los 8 s (`livePresence`) y los demás lo verían menos
+que quien lo hospeda. En una copia prestada sellada (#756) `point_at` sólo deja esconder el cursor
+(`puedeSenalar`): el error de un nombre inexistente listaría los que sí hay.
 
 ### 5e · Chat con Claude Code o Codex dentro de la ficha (feature 020, #444)
 
@@ -424,7 +426,8 @@ proceso stdio que el cliente lanza, así que conecta siempre, y **puentea** a la
 - **Destino por petición** (`elegirDestino`): app viva → la app; si no, local si la herramienta
   existe localmente; si no, un error que dice que hay que abrir la app. Nunca se queda con una
   decisión vieja: `appViva()` hace `ping` al cliente HTTP guardado y reconecta si cayó.
-- **Aviso de cambio**: un sondeo cada 5 s compara la lista y manda `tools/list_changed`.
+- **Aviso de cambio**: un sondeo cada 5 s (con `ping`, desde que el cliente se presentó) manda
+  `tools/list_changed` cuando la app aparece o se va.
 - **Mismo workspace**: por defecto `userData/mcp-workspace` (`workspaceDeApp`), así que lo
   diseñado con la app cerrada es lo que la app ve al abrirse. La app instalada pasa el suyo por
   `PROCESSFLOW_WORKSPACE` porque el nombre de la carpeta de datos difiere del de desarrollo.

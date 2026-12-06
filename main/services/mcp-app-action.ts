@@ -9,7 +9,8 @@
  */
 
 import { BrowserWindow, ipcMain } from "electron";
-import type { AppActionRequest, AppActionResult } from "../../src/lib/mcp/app-actions";
+import { puedeSenalar, type AppActionRequest, type AppActionResult } from "../../src/lib/mcp/app-actions";
+import { SEALED_PROJECT_ERROR } from "../../src/lib/mcp/app-read";
 import { mcpAppWindow, assertAiWindowWritable } from "./mcp-app-window";
 import { getAppState } from "./mcp-app-state";
 
@@ -41,6 +42,8 @@ function intentar(
 ): Promise<AppActionResult | null> {
   const id = ++seq;
   const state = request.kind === "collaboration" || request.kind === "point-at" ? getAppState(win.webContents.id) : request.kind === "export-project" && request.mode === "new" ? undefined : assertAiWindowWritable(win);
+  // #756: señalar nombra elementos; una copia prestada sellada no los entrega.
+  if (request.kind === "point-at" && !puedeSenalar(request, Boolean(state?.sealed))) throw new Error(SEALED_PROJECT_ERROR);
   return new Promise<AppActionResult | null>((resolve) => {
     const timer = setTimeout(() => {
       pendientes.delete(id);

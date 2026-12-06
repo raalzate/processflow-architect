@@ -58,6 +58,9 @@ listo para copiar, con las rutas reales de tu instalación. Tiene esta forma:
 `ELECTRON_RUN_AS_NODE=1` hace que el binario corra como Node: **no abre ninguna ventana** y
 convive con la app abierta.
 
+En Linux con **AppImage** Ajustes no ofrece este bloque: el binario vive en un montaje temporal
+que cambia en cada arranque. Ahí la conexión directa necesita el repo clonado.
+
 **Con el repo clonado**:
 
 ```bash

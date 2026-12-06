@@ -29,6 +29,7 @@ import {
   describeAccion,
   esAccionDeProyecto,
   esEdicionDeVista,
+  puedeSenalar,
   type AppActionResult,
   type ExportProjectRequest,
 } from "@/lib/mcp/app-actions";
@@ -472,6 +473,8 @@ const McpImportBridge = () => {
         // El agente señala sin editar (feature 029): mismo cursor que deja una edición.
         if (request.kind === "point-at") {
           const reply = (r: AppActionResult) => electron.mcpAppActionReply?.(id, r);
+          // #756: señalar nombra elementos; una copia prestada sellada no los entrega.
+          if (!puedeSenalar(request, activeSealed)) return reply({ ok: false, error: SEALED_PROJECT_ERROR });
           if (request.hide) {
             liveCollaboration.current?.announceAgent(agente, activeView?.id ?? "design", null);
             return reply({ ok: true, message: "Cursor oculto." });
@@ -481,6 +484,9 @@ const McpImportBridge = () => {
           const plan = planPointAt(g.base, request.element, request.note);
           if (!plan.ok) return reply({ ok: false, error: plan.error });
           liveCollaboration.current?.announceAgent(agente, g.destino.id, plan.presence);
+          // Mirando una versión histórica no se dibujan cursores: decirlo, no fingir.
+          if (liveCollaboration.current?.previewCommitId)
+            return reply({ ok: true, message: "Cursor anotado, pero el humano está viendo una versión histórica y ahí no se dibujan cursores." });
           const abierta = g.destino.id === (activeView?.id ?? "design");
           return reply({
             ok: true,

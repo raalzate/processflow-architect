@@ -309,7 +309,7 @@ export function CollaborationControl() {
                       <span>
                         {member.name ??
                           collaboration.peers.find(
-                            p => p.id === member.id || p.id.startsWith(`${member.id}:`),
+                            p => !p.agent && (p.id === member.id || p.id.startsWith(`${member.id}:`)),
                           )?.name ??
                           member.id.slice(0, 8)}{" "}
                         · {member.revoked ? "Revocado" : member.role === "viewer" ? "Lectura" : "Edición"}

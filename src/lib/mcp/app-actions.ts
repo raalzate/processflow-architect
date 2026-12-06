@@ -76,6 +76,16 @@ export interface PointAtRequest {
   hide?: boolean;
 }
 
+/**
+ * Señalar no edita, y por eso no pasa por la política de rama; pero nombrar los
+ * elementos de una vista SÍ es contenido. En una copia prestada sin permiso de
+ * exportar (#756) sólo se permite esconder el cursor: el error de un nombre que
+ * no existe listaría los que sí.
+ */
+export function puedeSenalar(request: PointAtRequest, sellado: boolean): boolean {
+  return !sellado || request.hide === true;
+}
+
 export type AppActionRequest =
   | CollaborationAppRequest
   | PointAtRequest

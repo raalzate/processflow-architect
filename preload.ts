@@ -61,7 +61,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('mcp-server-stop'),
   mcpServerStatus: (): Promise<{ running: boolean; port: number; url: string }> =>
     ipcRenderer.invoke('mcp-server-status'),
-  mcpDirectLaunch: (): Promise<{ execPath: string; entry: string; workspace: string }> =>
+  mcpDirectLaunch: (): Promise<{ execPath: string; entry: string; workspace: string } | null> =>
     ipcRenderer.invoke('mcp-direct-launch'),
   /** Abre el menú de la app desde la barra de título propia. */
   windowMenuPopup: (x?: number, y?: number): void => ipcRenderer.send('window-menu-popup', x, y),

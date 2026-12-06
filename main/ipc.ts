@@ -166,7 +166,9 @@ export function registerIpcHandlers() {
   ipcMain.handle('mcp-server-status', async () => mcpHttpStatus());
   // Feature 029: con qué lanzar el servidor DIRECTO (sin abrir la app). Las rutas
   // sólo las conoce el main; Ajustes arma con ellas el bloque para copiar.
-  ipcMain.handle('mcp-direct-launch', async () => ({
+  // En AppImage el binario y los recursos viven en un montaje temporal que cambia
+  // en cada arranque y desaparece al cerrar: ese bloque no serviría con la app cerrada.
+  ipcMain.handle('mcp-direct-launch', async () => process.env.APPIMAGE ? null : ({
     execPath: process.execPath,
     entry: path.join(__dirname, 'mcp-stdio.js'),
     workspace: path.join(app.getPath('userData'), 'mcp-workspace'),

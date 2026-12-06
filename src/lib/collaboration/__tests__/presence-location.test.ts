@@ -22,6 +22,9 @@ describe("ubicación de compañeros", () => {
     const first = location("shared", "one", "a");
     expect(presenceIsActivity(first, { ...first, seenAt: 5000 })).toBe(false);
     expect(presenceIsActivity(first, { ...first, pointer: { x: 9, y: 2 } })).toBe(true);
+    // Feature 029: la nota y el ancla del agente también son actividad.
+    expect(presenceIsActivity(first, { ...first, note: "agregó «Pago»" })).toBe(true);
+    expect(presenceIsActivity(first, { ...first, anchorId: "n1" })).toBe(true);
     expect(presenceIsActivity(first, { ...first, viewId: "two" })).toBe(true);
     expect(presenceIsActivity(first, { ...first, connecting: { sourceId: "node", x: 4, y: 5 } })).toBe(true);
   });

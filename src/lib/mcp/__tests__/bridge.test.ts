@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   argumento,
-  cambioDeLista,
   configDirecta,
   elegirDestino,
   instruccionesDelPuente,
@@ -53,12 +52,6 @@ describe("quién atiende una llamada", () => {
 });
 
 describe("avisos al cliente", () => {
-  it("avisa el cambio de lista sólo cuando cambia", () => {
-    expect(cambioDeLista(null, ["a"])).toBe(false);
-    expect(cambioDeLista(["a"], ["a"])).toBe(false);
-    expect(cambioDeLista(["a"], ["a", "b"])).toBe(true);
-    expect(cambioDeLista(["a", "b"], ["a", "c"])).toBe(true);
-  });
   it("las instrucciones explican los dos modos y que el cambio es solo", () => {
     const t = instruccionesDelPuente(7400);
     expect(t).toContain("127.0.0.1:7400");

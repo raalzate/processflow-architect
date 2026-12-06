@@ -75,14 +75,6 @@ export function instruccionesDelPuente(port: number): string {
   ].join("\n");
 }
 
-/** ¿Cambió lo que el cliente puede llamar? Sólo entonces se avisa `tools/list_changed`. */
-export function cambioDeLista(antes: readonly string[] | null, ahora: readonly string[]): boolean {
-  if (!antes) return false;
-  if (antes.length !== ahora.length) return true;
-  const previos = new Set(antes);
-  return ahora.some((n) => !previos.has(n));
-}
-
 /** Valor de `--flag <valor>` o `--flag=valor`. */
 export function argumento(args: readonly string[], nombre: string): string | undefined {
   const i = args.indexOf(`--${nombre}`);
