@@ -62,6 +62,6 @@ export const dentroDelTope = (gasto: number, tope: number | null): boolean => to
 export const formatoUsd = (usd: number): string => `US$ ${usd.toFixed(2)}`;
 
 /** El motivo, dicho para el humano, de por qué no se llamó al CLI. */
-export function mensajeTope(gasto: number, tope: number): string {
-  return `Llegaste al tope de gasto de Claude Code de esta sesión (${formatoUsd(gasto)} de ${formatoUsd(tope)}). Subilo o desactivalo en Ajustes → Motor de IA, o reiniciá la app.`;
+export function mensajeTope(gasto: number, tope: number, arnes = "tu arnés"): string {
+  return `Llegaste al tope de gasto de ${arnes} de esta sesión (${formatoUsd(gasto)} de ${formatoUsd(tope)}). Subilo o desactivalo en Ajustes → Motor de IA, o reiniciá la app.`;
 }

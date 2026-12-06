@@ -41,6 +41,11 @@
         "why": "el skill que se entrega al agente externo debe ser el del repo, no una copia vieja"
       },
       {
+        "name": "arneses proyectados",
+        "command": ["node", "scripts/harness-project.mjs", "--check"],
+        "why": "quien desarrolla con Codex lee `.codex/` y `.agents/skills/`, no `.claude/`: si esas copias no salen de la fuente, hay dos arneses que divergen en el primer cambio"
+      },
+      {
         "name": "índice del repo",
         "command": ["node", "scripts/graph-check.mjs"],
         "why": "el índice de graphify no puede contestar con el repo de antes del último commit (se omite en verde donde no hay índice: en CI no existe)"
@@ -667,5 +672,20 @@
       "main"
     ],
     "reason": "el trabajo entra por pull request, con su revisión y el gate en verde. Un push directo entra sin que nadie lo mire."
+  },
+  "harnesses": {
+    "$comment": "Feature 030 (#791): a qué otros arneses se proyecta el de `.claude/` y cómo. `scripts/harness-project.mjs` genera los archivos y su `--check` es señal del gate. Los hooks son los mismos scripts, llamados con `--harness=<id>`. `matchers` traduce los nombres de herramienta de Claude Code a los del arnés: en Codex toda edición es `apply_patch`. Antigravity no proyecta hooks: en agy 1.4.10 los de workspace no dispararon; sus reglas llegan por AGENTS.md, los hooks de git y el gate.",
+    "codex": {
+      "hooks": {
+        "file": ".codex/hooks.json",
+        "events": ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"],
+        "matchers": {
+          "Write|Edit|MultiEdit|NotebookEdit": "apply_patch",
+          "Write|Edit|MultiEdit": "apply_patch"
+        }
+      },
+      "agents": ".codex/agents",
+      "commandsAsSkills": ".agents/skills"
+    }
   }
 }

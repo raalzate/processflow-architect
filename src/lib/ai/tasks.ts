@@ -475,6 +475,20 @@ export const builderTurnTask: AiTask<{ prompt: string; system?: string }, string
   parse: (raw) => raw.trim(),
 };
 
+/**
+ * Un turno del ANALISTA del chat de la app cuando no razona el motor local
+ * (feature 030, #791). El prompt ya viene armado por `runLitertAgent` (system +
+ * conversación reenviada, ver `agent-motor.ts`); acá sólo se declara para que
+ * pase por el router como cualquier otra función de IA. `heavy`: es un bucle
+ * de agente con el modelo entero como contexto.
+ */
+export const analystTurnTask: AiTask<{ prompt: string; system?: string }, string> = {
+  id: "analyst-turn",
+  tier: "heavy",
+  buildPrompt: (i) => ({ prompt: i.prompt, system: i.system }),
+  parse: (raw) => raw.trim(),
+};
+
 // --- Chat sobre UNA caja con la IA de la app (#459) ---
 
 /** Turnos previos que entran al prompt: más es ruido y tamaño para el motor local. */

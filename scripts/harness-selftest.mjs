@@ -40,8 +40,8 @@ const skip = (name, detail) => console.log(`  – ${name} (omitido: ${detail})`)
 const section = (title) => console.log(`\n${title}`);
 
 /** Ejecuta un hook con un payload de entrada y devuelve {status, stderr, stdout}. */
-function runHook(hookFile, payload) {
-  const res = spawnSync("node", [abs(`.claude/hooks/${hookFile}`)], {
+function runHook(hookFile, payload, args = []) {
+  const res = spawnSync("node", [abs(`.claude/hooks/${hookFile}`), ...args], {
     input: JSON.stringify({ cwd: REPO_ROOT, ...payload }),
     encoding: "utf8",
   });
@@ -884,6 +884,114 @@ frenoDelLint(
 }
 
 // ── 4. El clasificador SDD no se degrada ─────────────────────────────────────
+// ── 3b. Los mismos frenos con la entrada de Codex (feature 030, #791) ────────
+// Codex llama a los MISMOS hooks con `--harness=codex`. Lo que cambia es la forma:
+// toda edición es un `apply_patch` con el parche en texto (verificado en vivo con
+// codex-cli 0.171.0) y el contexto se entrega como JSON. Si el adaptador de
+// `harness.mjs` deja de entender eso, los frenos quedan instalados y mudos.
+section("3b. los frenos muerden con la entrada de Codex");
+{
+  const CODEX = ["--harness=codex"];
+  const parche = (cuerpo) => ({
+    hook_event_name: "PreToolUse",
+    tool_name: "apply_patch",
+    tool_input: { command: `*** Begin Patch\n${cuerpo}\n*** End Patch` },
+  });
+  // Una ruta que case con algún patrón protegido del config (no se cablea cuál).
+  const rutaProtegida = [".env", "package-lock.json", "build/x.js", "dist/x.js", "coverage/x"].find((cand) =>
+    (config.protectedPaths ?? []).some((r) => {
+      try {
+        return new RegExp(r.pattern, "i").test(cand);
+      } catch {
+        return false; // patrón inválido: lo reporta la sección 2
+      }
+    }),
+  );
+  if (!rutaProtegida) bad("codex · ruta protegida de ejemplo", "ningún candidato casa con protectedPaths: actualizá la lista de la sección 3b");
+  else {
+    const r = runHook("protected-paths.mjs", parche(`*** Add File: ${rutaProtegida}\n+x`), CODEX);
+    if (r.status === 2) ok(`codex · protected-paths: un parche sobre ${rutaProtegida} se bloquea`);
+    else bad(`codex · protected-paths: un parche sobre ${rutaProtegida} se bloquea`, `esperaba exit 2, salió ${r.status}`);
+    // Un parche con VARIAS rutas: alcanza con que una sea protegida.
+    const varias = runHook(
+      "protected-paths.mjs",
+      parche(`*** Update File: README.md\n@@\n+x\n*** Add File: ${rutaProtegida}\n+x`),
+      CODEX,
+    );
+    if (varias.status === 2) ok("codex · protected-paths: la ruta protegida se ve aunque no sea la primera del parche");
+    else bad("codex · protected-paths: la ruta protegida se ve aunque no sea la primera del parche", `salió ${varias.status}`);
+  }
+  const libre = runHook("protected-paths.mjs", parche("*** Update File: README.md\n@@\n+x"), CODEX);
+  if (libre.status === 0) ok("codex · protected-paths: un parche sobre una ruta común pasa");
+  else bad("codex · protected-paths: un parche sobre una ruta común pasa", `salió ${libre.status}: ${libre.stderr.slice(0, 120)}`);
+
+  // bash-guard: Codex manda `tool_name: "Bash"` con `command`, igual que Claude Code.
+  // El comando se arma por partes: escrito de corrido, el propio guarda frena a quien edite este archivo por shell.
+  const destructivo = runHook(
+    "bash-guard.mjs",
+    { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: ["git", "reset", "--hard", "HEAD~1"].join(" ") } },
+    CODEX,
+  );
+  if (destructivo.status === 2) ok("codex · bash-guard: un reset destructivo se bloquea");
+  else bad("codex · bash-guard: un reset destructivo se bloquea", `esperaba exit 2, salió ${destructivo.status}`);
+
+  // El contexto de UserPromptSubmit sale como JSON `additionalContext`: Codex ignora el stdout plano.
+  const pedido = { hook_event_name: "UserPromptSubmit", prompt: "agregá una pantalla nueva de reportes con su vista y su flujo" };
+  const ruteo = runHook("sdd-router.mjs", pedido, CODEX);
+  let comoJson = null;
+  try {
+    comoJson = JSON.parse(ruteo.stdout);
+  } catch {
+    comoJson = null;
+  }
+  const salida = comoJson?.hookSpecificOutput;
+  if (ruteo.status === 0 && typeof salida?.additionalContext === "string" && salida.additionalContext.length > 20 && salida.hookEventName === "UserPromptSubmit") {
+    ok("codex · sdd-router: el ruteo llega como additionalContext");
+  } else bad("codex · sdd-router: el ruteo llega como additionalContext", `stdout no es el JSON esperado: ${ruteo.stdout.slice(0, 120)}`);
+  const plano = runHook("sdd-router.mjs", pedido);
+  if (plano.stdout.trim() && !plano.stdout.trim().startsWith("{")) ok("claude · sdd-router: el ruteo sigue saliendo como texto plano");
+  else bad("claude · sdd-router: el ruteo sigue saliendo como texto plano", plano.stdout.slice(0, 80));
+}
+
+// ── 3c. Lo proyectado a otros arneses sale de la fuente ──────────────────────
+section("3c. arneses proyectados");
+{
+  const check = spawnSync("node", [abs("scripts/harness-project.mjs"), "--check"], { cwd: REPO_ROOT, encoding: "utf8" });
+  if (check.status === 0) ok(check.stdout.trim());
+  else bad("lo proyectado coincide con .claude/", (check.stderr || check.stdout).trim());
+  for (const [id, spec] of Object.entries(config.harnesses ?? {})) {
+    if (id.startsWith("$") || !spec.hooks) continue;
+    if (!fs.existsSync(abs(spec.hooks.file))) {
+      bad(`${id}: ${spec.hooks.file}`, "no existe: corré `npm run harness:project`");
+      continue;
+    }
+    const archivo = JSON.parse(fs.readFileSync(abs(spec.hooks.file), "utf8"));
+    // Codex descarta el archivo entero ante una clave que no conoce: los frenos quedarían
+    // instalados y mudos, sin que ningún otro chequeo lo note.
+    const ajenas = Object.keys(archivo).filter((k) => !["description", "hooks"].includes(k));
+    if (ajenas.length) bad(`${id}: ${spec.hooks.file} sólo trae claves que el arnés acepta`, `sobran: ${ajenas.join(", ")}`);
+    else ok(`${id}: ${spec.hooks.file} sólo trae claves que el arnés acepta`);
+    const proyectado = archivo.hooks ?? {};
+    // Cada hook de la fuente, en un evento que el arnés soporta, tiene que estar del otro lado.
+    let faltan = 0;
+    for (const d of declared) {
+      if (!spec.hooks.events.includes(d.event)) continue;
+      const esta = (proyectado[d.event] ?? []).some((g) => (g.hooks ?? []).some((h) => h.command === `${d.command} --harness=${id}`));
+      if (!esta) {
+        faltan++;
+        bad(`${id} · ${d.event} → ${d.command}`, `falta en ${spec.hooks.file}`);
+      }
+    }
+    if (!faltan) ok(`${id}: ${spec.hooks.file} trae los hooks de la fuente con --harness=${id}`);
+  }
+  // La guía del repo llega a los arneses que leen AGENTS.md y no siguen los `@import` de CLAUDE.md.
+  const agentsMd = fs.readFileSync(abs("AGENTS.md"), "utf8");
+  for (const guia of ["CLAUDE.md", "CONSTITUTION.md"]) {
+    if (agentsMd.includes(`(${guia})`)) ok(`AGENTS.md manda a leer ${guia}`);
+    else bad(`AGENTS.md manda a leer ${guia}`, "Codex y Antigravity no la encontrarían: no siguen los @import de CLAUDE.md");
+  }
+}
+
 section("4. clasificador SDD");
 const routeCases = [
   ["quiero una nueva feature de exportación a PDF", "sdd"],

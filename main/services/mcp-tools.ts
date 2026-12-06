@@ -153,6 +153,7 @@ import {
   SKILL_IDS,
   type SkillConfig,
 } from "../../src/lib/mcp-skill";
+import { carpetaDeSkills, esHarnessId, HARNESS_IDS, HARNESSES, harnessDeCliente, type HarnessId } from "../../src/lib/harnesses";
 import { DEFAULT_NOTATION_ID, NOTATION_IDS, type NotationId } from "../../src/lib/notations";
 import {
   EDGE_RELATIONS,
@@ -264,6 +265,14 @@ export interface McpToolsOptions {
   transport?: "http" | "stdio";
   /** URL del servidor cuando el transporte es HTTP. */
   serverUrl?: () => string | undefined;
+  /**
+   * Cómo se presentó el cliente (feature 030): de ahí se deduce su arnés para
+   * instalar los skills donde los lee. Sin esto se usa el `clientInfo` de la
+   * sesión MCP; el HTTP sin estado y el puente directo no lo tienen y lo pasan.
+   */
+  clientName?: () => string | undefined;
+  /** HOME donde van los skills de alcance `user` (para las pruebas; por defecto el del sistema). */
+  homeDir?: string;
   /**
    * Alcance del chat de la ficha (#462): id de la caja abierta, que llega como
    * `?focus=<id>` en la URL. Con él, `set_view_element_spec` sólo escribe esa
@@ -2973,25 +2982,40 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
 
   // -- 4d. Skills: el arnés del agente externo -----------------------------------
 
+  // Feature 030: cada arnés lee los skills de su carpeta. Sin `harness` se deduce
+  // de cómo se presentó el cliente; uno que no se reconoce cae a Claude Code,
+  // que era el único destino antes y es lo que esperan los clientes viejos.
+  const harnessSchema = z
+    .enum(["auto", ...HARNESS_IDS] as [string, ...string[]])
+    .default("auto")
+    .describe("Arnés del cliente: claude, codex, agy (Antigravity) u opencode. auto = deducirlo del cliente conectado.");
+  const arnesDelCliente = (pedido: unknown): HarnessId =>
+    esHarnessId(pedido)
+      ? pedido
+      : (harnessDeCliente(opts.clientName?.() ?? server.server?.getClientVersion?.()?.name) ?? "claude");
+
   server.registerTool(
     "list_skills",
     {
       title: "Listar skills disponibles",
       description:
-        "Skills de Claude Code que este servidor puede instalar en el entorno del usuario: qué hace cada uno, qué archivos trae y dónde se instalan. Son el arnés que hace que un agente externo diseñe con trazabilidad y revisión en vez de improvisar.",
-      inputSchema: {},
+        "Skills que este servidor puede instalar en el entorno del usuario, para su arnés (Claude Code, Codex, Antigravity u opencode): qué hace cada uno, qué archivos trae, dónde se instalan y cómo se invocan. Son el arnés que hace que un agente externo diseñe con trazabilidad y revisión en vez de improvisar.",
+      inputSchema: { harness: harnessSchema },
     },
-    async () =>
-      text(
-        listSkills()
-          .map(
-            (s) =>
-              `## ${s.id}\n${s.summary}\nArchivos: ${s.files
-                .map((f) => f.path)
-                .join(", ")}\nInstalación: ${skillInstallPath(s.id)}\nComando en Claude Code: /${s.id}`
-          )
-          .join("\n\n")
-      )
+    async ({ harness }) => {
+      const h = arnesDelCliente(harness);
+      return text(
+        `Arnés: ${HARNESSES[h].label}${esHarnessId(harness) ? "" : " (deducido del cliente; pasá `harness` para otro)"}\n\n` +
+          listSkills()
+            .map(
+              (s) =>
+                `## ${s.id}\n${s.summary}\nArchivos: ${s.files
+                  .map((f) => f.path)
+                  .join(", ")}\nInstalación: ${skillInstallPath(s.id, "SKILL.md", h)}\nCómo se invoca en ${HARNESSES[h].label}: ${HARNESSES[h].invocar(s.id)}`
+            )
+            .join("\n\n")
+      );
+    }
   );
 
   server.registerTool(
@@ -2999,7 +3023,7 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
     {
       title: "Instalar/configurar un skill",
       description:
-        "Escribe un skill (o todos) en el entorno del usuario con la CONFIGURACIÓN de este servidor ya inyectada: transporte real (HTTP a la app o stdio del repo), herramientas realmente disponibles, workspace, notación por defecto y límites. Así el skill instalado no menciona herramientas que este transporte no expone. `scope: \"project\"` escribe en <projectDir>/.claude/skills (requiere projectDir); `scope: \"user\"` en ~/.claude/skills (global). Vuelve a llamarla con overwrite para actualizar un skill viejo.",
+        "Escribe un skill (o todos) en el entorno del usuario con la CONFIGURACIÓN de este servidor ya inyectada: transporte real (HTTP a la app o stdio del repo), herramientas realmente disponibles, workspace, notación por defecto y límites. Así el skill instalado no menciona herramientas que este transporte no expone. Se instala en la carpeta que lee el arnés del cliente (`harness`; por defecto se deduce): Claude Code `.claude/skills`, Codex y Antigravity `.agents/skills`, opencode `.opencode/skills`. `scope: \"project\"` escribe bajo <projectDir> (requiere projectDir); `scope: \"user\"`, en la carpeta global de ese arnés. Vuelve a llamarla con overwrite para actualizar un skill viejo.",
       inputSchema: {
         skill: z
           .enum([...SKILL_IDS, "all"] as [string, ...string[]])
@@ -3008,7 +3032,8 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
         scope: z
           .enum(["project", "user"])
           .default("project")
-          .describe("project = .claude/skills del proyecto del usuario; user = ~/.claude/skills."),
+          .describe("project = carpeta de skills del proyecto del usuario; user = la global del arnés."),
+        harness: harnessSchema,
         projectDir: z
           .string()
           .optional()
@@ -3023,16 +3048,17 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
           .describe("Inyectar el bloque «Configuración activa» con el estado real de este servidor."),
       },
     },
-    async ({ skill, scope, projectDir, overwrite, configure }) => {
+    async ({ skill, scope, projectDir, overwrite, configure, harness }) => {
+      const h = arnesDelCliente(harness);
       if (scope === "project" && !projectDir) {
         return fail(
-          "Con scope=\"project\" necesito `projectDir` (la raíz del proyecto del usuario, p. ej. el cwd de tu sesión). Con scope=\"user\" se instala en ~/.claude/skills."
+          `Con scope="project" necesito \`projectDir\` (la raíz del proyecto del usuario, p. ej. el cwd de tu sesión). Con scope="user" se instala en ~/${carpetaDeSkills(h, "user")}.`
         );
       }
-      const root =
-        scope === "user"
-          ? path.join(os.homedir(), ".claude", "skills")
-          : path.join(path.resolve(projectDir!), ".claude", "skills");
+      const root = path.join(
+        scope === "user" ? (opts.homeDir ?? os.homedir()) : path.resolve(projectDir!),
+        ...carpetaDeSkills(h, scope).split("/")
+      );
 
       const ids = skill === "all" ? [...SKILL_IDS] : [skill];
       const config: SkillConfig | undefined = configure
@@ -3075,7 +3101,7 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
         }
       }
 
-      const parts = [`Raíz de instalación: ${root}`];
+      const parts = [`Arnés: ${HARNESSES[h].label}`, `Raíz de instalación: ${root}`];
       if (written.length) parts.push(`Escritos (${written.length}):\n- ${written.join("\n- ")}`);
       if (desactualizados.length) {
         parts.push(
@@ -3089,7 +3115,7 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
       }
       if (written.length) {
         parts.push(
-          `Siguiente paso para el usuario: reiniciar la sesión de Claude Code para que cargue el skill, y escribir /${ids[0]}.`
+          `Siguiente paso para el usuario: reiniciar la sesión de ${HARNESSES[h].label} para que cargue el skill, y usarlo: ${HARNESSES[h].invocar(ids[0])}.`
         );
       }
       return text(parts.join("\n\n"));

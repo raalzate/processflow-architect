@@ -46,18 +46,41 @@ describe("buildLaunch — Claude Code", () => {
 });
 
 describe("buildLaunch — Codex", () => {
-  it("usa exec --json con el MCP como override de config", () => {
+  const overrides = (args: string[]) => args.filter((_, i) => args[i - 1] === "-c");
+
+  it("usa exec --json con el MCP como override de config y el prompt por stdin", () => {
     const l = buildLaunch({ cli: "codex", ...base });
     expect(l.command).toBe("codex");
     expect(l.args[0]).toBe("exec");
     expect(l.args).toContain("--json");
-    expect(l.args[l.args.indexOf("-c") + 1]).toBe(`mcp_servers.${MCP_SERVER_NAME}.url="${base.mcpUrl}"`);
-    expect(l.args[l.args.length - 1]).toBe("pulí esta caja");
+    expect(overrides(l.args)).toContain(`mcp_servers.${MCP_SERVER_NAME}.url="${base.mcpUrl}"`);
+    // #791: `-` final = el prompt sale de stdin, con el contexto de la caja delante.
+    expect(l.args[l.args.length - 1]).toBe("-");
+    expect(l.stdin).toContain("SYS");
+    expect(l.stdin!.endsWith("pulí esta caja")).toBe(true);
+    expect(l.args).not.toContain("pulí esta caja");
   });
 
-  it("con sesión previa usa exec resume <id>", () => {
+  it("#791: la barrera — sólo las tools permitidas, aprobadas, sin shell ni ajustes del usuario", () => {
+    const l = buildLaunch({ cli: "codex", ...base });
+    const o = overrides(l.args);
+    const lista = o.find((x) => x.startsWith(`mcp_servers.${MCP_SERVER_NAME}.enabled_tools=`))!;
+    expect(JSON.parse(lista.split("=")[1])).toEqual([...CHAT_MCP_TOOLS]);
+    expect(lista).not.toContain("delete_view");
+    expect(o).toContain(`mcp_servers.${MCP_SERVER_NAME}.default_tools_approval_mode="approve"`);
+    expect(o).toContain("features.shell_tool=false");
+    expect(l.args).toContain("--ignore-user-config");
+    expect(l.args).toContain("--ignore-rules");
+    expect(l.args[l.args.indexOf("-s") + 1]).toBe("read-only");
+  });
+
+  it("con sesión previa usa exec … resume <id>, sin repetir el contexto", () => {
     const l = buildLaunch({ cli: "codex", ...base, sessionId: "t1" });
-    expect(l.args.slice(0, 3)).toEqual(["exec", "resume", "t1"]);
+    const i = l.args.indexOf("resume");
+    expect(l.args[i + 1]).toBe("t1");
+    // `-s` y `-C` son de `exec`: `resume` no los acepta y van antes.
+    expect(l.args.indexOf("-s")).toBeLessThan(i);
+    expect(l.stdin).toBe("pulí esta caja");
   });
 });
 
@@ -129,8 +152,12 @@ describe("buildGenerateLaunch", () => {
     const l = buildGenerateLaunch({ cli: "codex", prompt: "P", system: "S" });
     expect(l.command).toBe("codex");
     expect(l.args.slice(0, 2)).toEqual(["exec", "--json"]);
-    expect(l.args[l.args.length - 1]).toContain("S");
-    expect(l.args[l.args.length - 1]).toContain("P");
+    // #791: por stdin, como Claude; generador puro sin shell ni config ajena.
+    expect(l.args[l.args.length - 1]).toBe("-");
+    expect(l.stdin).toContain("S");
+    expect(l.stdin).toContain("P");
+    expect(l.args).toContain("--ignore-user-config");
+    expect(l.args).toContain("features.shell_tool=false");
   });
 
   it("Antigravity: el turno por stdin como NDJSON `event: user`, con el sistema dentro y `-p=` al final", () => {
@@ -149,11 +176,78 @@ describe("buildGenerateLaunch", () => {
   });
 });
 
-describe("Antigravity fuera del chat de la ficha", () => {
-  it("no tiene lanzamiento de chat ni pasa la validación: sólo es motor", () => {
-    expect(() => buildLaunch({ cli: "agy", ...base })).toThrow(/sólo/);
-    expect(validarLaunch({ cli: "agy", ...base })).toMatchObject({ ok: false });
-    expect(CHAT_ENGINES).not.toContain("agy");
+describe("#791 — Antigravity en el chat de la ficha", () => {
+  it("pasa la validación y declara su config MCP como archivo del workspace", () => {
+    expect(validarLaunch({ cli: "agy", ...base })).toMatchObject({ ok: true });
+    expect(CHAT_ENGINES).toContain("agy");
+    const l = buildLaunch({ cli: "agy", ...base });
+    expect(l.command).toBe("agy");
+    expect(l.files).toHaveLength(1);
+    expect(l.files![0].path).toBe(".agents/mcp_config.json");
+    expect(JSON.parse(l.files![0].content)).toEqual({
+      mcpServers: { [MCP_SERVER_NAME]: { serverUrl: base.mcpUrl, enabledTools: [...CHAT_MCP_TOOLS] } },
+    });
+    expect(l.subdir).toMatch(/^agy-[a-z0-9]+$/);
+  });
+
+  it("cada caja corre en su carpeta: dos fichas abiertas no se pisan la config", () => {
+    const a = buildLaunch({ cli: "agy", ...base, mcpUrl: `${base.mcpUrl}?focus=n1` });
+    const b = buildLaunch({ cli: "agy", ...base, mcpUrl: `${base.mcpUrl}?focus=n2` });
+    expect(a.subdir).not.toBe(b.subdir);
+    expect(buildLaunch({ cli: "agy", ...base, mcpUrl: `${base.mcpUrl}?focus=n1` }).subdir).toBe(a.subdir);
+  });
+
+  it("la barrera: permite sólo el MCP de la app y deniega shell, escritura y lectura", () => {
+    const l = buildLaunch({ cli: "agy", ...base });
+    const ajustes = JSON.parse(l.args[l.args.indexOf("--settings") + 1]);
+    expect(ajustes.permissions.allow).toEqual([`mcp(${MCP_SERVER_NAME}/*)`]);
+    expect(ajustes.permissions.deny).toEqual(["command(*)", "write_file(*)", "read_file(*)"]);
+    expect(l.args).toContain("--disable-slash-commands");
+    expect(l.args[l.args.length - 1]).toBe("-p=");
+  });
+
+  it("el mensaje va por stdin con el contexto delante; al reanudar, sólo el mensaje", () => {
+    const primero = JSON.parse(buildLaunch({ cli: "agy", ...base }).stdin!);
+    expect(primero.event).toBe("user");
+    expect(primero.message.content).toContain("SYS");
+    expect(primero.message.content).toContain("pulí esta caja");
+    const l = buildLaunch({ cli: "agy", ...base, sessionId: "c1" });
+    expect(l.args[l.args.indexOf("--conversation") + 1]).toBe("c1");
+    expect(JSON.parse(l.stdin!).message.content).toBe("pulí esta caja");
+  });
+
+  it("con carpetas adjuntas las suma y deja de denegar la lectura", () => {
+    const l = buildLaunch({ cli: "agy", ...base, dirs: ["/Users/u/repo"] });
+    expect(l.args[l.args.indexOf("--add-dir") + 1]).toBe("/Users/u/repo");
+    const ajustes = JSON.parse(l.args[l.args.indexOf("--settings") + 1]);
+    expect(ajustes.permissions.deny).toEqual(["command(*)", "write_file(*)"]);
+  });
+
+  it("muestra las tools: la del MCP con su servidor, su resultado y su error", () => {
+    const ev = (o: unknown) => parseLine("agy", JSON.stringify({ event: "step_update", step_update: o }));
+    const llamada = { ServerName: "processflow", ToolName: "get_view", Arguments: { view: "v1" } };
+    expect(ev({ step_type: "tool", state: "ACTIVE", tool_name: "call_mcp_tool", tool_info: { parameters: llamada } })).toEqual([
+      { type: "tool_use", name: "processflow.get_view", input: { view: "v1" } },
+    ]);
+    expect(ev({ step_type: "tool", state: "DONE", tool_name: "call_mcp_tool", tool_info: { parameters: llamada, output: "ok" } })).toEqual([
+      { type: "tool_result", text: "ok" },
+    ]);
+    expect(
+      ev({ step_type: "tool", state: "ERROR", tool_name: "run_command", tool_info: { error: { type: "TOOL_ERROR", message: "permission check failed" } } })
+    ).toEqual([{ type: "tool_result", text: "Error: permission check failed" }]);
+    expect(ev({ step_type: "tool", state: "ACTIVE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "ls" } } })).toEqual([
+      { type: "tool_use", name: "run_command", input: { CommandLine: "ls" } },
+    ]);
+  });
+});
+
+describe("#791 — Codex: una tool rechazada se ve con su motivo", () => {
+  it("`result: null` + `error` da un tool_result con el error", () => {
+    const item = { type: "mcp_tool_call", server: "processflow", tool: "delete_view", arguments: {}, result: null, error: { message: "no existe" } };
+    expect(parseLine("codex", JSON.stringify({ type: "item.completed", item }))).toEqual([
+      { type: "tool_use", name: "processflow.delete_view", input: {} },
+      { type: "tool_result", text: "Error: no existe" },
+    ]);
   });
 });
 
@@ -270,9 +364,9 @@ describe("resolveChatEngine", () => {
     expect(resolveChatEngine("claude", null)).toEqual({ engine: "claude", fallback: false });
   });
 
-  it("ofrece los dos CLI y la IA de la app con su nombre", () => {
-    expect(CHAT_ENGINES).toEqual(["claude", "codex", "app"]);
-    expect(CHAT_ENGINES.map(engineLabel)).toEqual(["Claude Code", "Codex", "IA de la app"]);
+  it("ofrece los tres CLI y la IA de la app con su nombre", () => {
+    expect(CHAT_ENGINES).toEqual(["claude", "codex", "agy", "app"]);
+    expect(CHAT_ENGINES.map(engineLabel)).toEqual(["Claude Code", "Codex", "Antigravity", "IA de la app"]);
   });
 });
 
@@ -302,7 +396,9 @@ describe("carpetas adjuntas", () => {
   it("Codex: la primera carpeta es su directorio, en sandbox de sólo lectura", () => {
     const l = buildLaunch({ cli: "codex", ...conCarpeta });
     expect(l.args[l.args.indexOf("-C") + 1]).toBe("/Users/u/repo");
-    expect(l.args[l.args.indexOf("--sandbox") + 1]).toBe("read-only");
+    expect(l.args[l.args.indexOf("-s") + 1]).toBe("read-only");
+    // #791: para leer la carpeta necesita la shell; sin carpetas va apagada.
+    expect(l.args).not.toContain("features.shell_tool=false");
   });
 
   it("descarta rutas relativas, las que parecen flags y las repetidas", () => {
@@ -336,7 +432,7 @@ import { validarGenerate, validarLaunch } from "../validate";
 
 describe("#461/#462 — un prompt que empieza con «-» nunca es un flag", () => {
   for (const prompt of ["- agregá un criterio", "--permission-mode=bypassPermissions", "--add-dir=/"]) {
-    it(`«${prompt}»: Claude lo recibe por stdin y Codex detrás de \`--\``, () => {
+    it(`«${prompt}»: los tres CLI lo reciben por stdin, nunca como argumento`, () => {
       for (const l of [buildLaunch({ cli: "claude", ...base, prompt }), buildGenerateLaunch({ cli: "claude", prompt })]) {
         expect(l.stdin).toBe(prompt);
         expect(l.args).not.toContain(prompt);
@@ -344,11 +440,16 @@ describe("#461/#462 — un prompt que empieza con «-» nunca es un flag", () =>
       for (const l of [
         buildLaunch({ cli: "codex", ...base, prompt }),
         buildLaunch({ cli: "codex", ...base, prompt, sessionId: "s1" }),
+        buildGenerateLaunch({ cli: "codex", prompt }),
       ]) {
-        const fin = l.args.indexOf("--");
-        expect(fin).toBeGreaterThan(-1);
-        expect(l.args.slice(fin + 1)).toEqual([prompt]);
-        expect(l.args.slice(0, fin)).not.toContain(prompt);
+        // #791: Codex también por stdin (`-` final); antes iba detrás de `--`.
+        expect(l.stdin!.endsWith(prompt)).toBe(true);
+        expect(l.args).not.toContain(prompt);
+        expect(l.args[l.args.length - 1]).toBe("-");
+      }
+      for (const l of [buildLaunch({ cli: "agy", ...base, prompt, sessionId: "c1" }), buildGenerateLaunch({ cli: "agy", prompt })]) {
+        expect(JSON.parse(l.stdin!).message.content).toBe(prompt);
+        expect(l.args).not.toContain(prompt);
       }
     });
   }
@@ -411,20 +512,21 @@ describe("#461 — el agente escribe la spec por id, no por nombre", () => {
   });
 });
 
-// #461 (segunda revisión): Codex no tiene barrera de herramientas verificada.
+// #461 dejó a Codex fuera del chat hasta verificar su barrera; #791 la verificó.
 import { engineHabilitado, CHAT_CLIS_HABILITADOS } from "../engine";
 
-describe("#461 — Codex deshabilitado en el chat hasta verificar su barrera", () => {
-  it("aunque esté instalado, cae a la IA de la app y lo explica", () => {
-    const ambos = [{ cli: "claude" as const, installed: true }, { cli: "codex" as const, installed: true }];
-    expect(CHAT_CLIS_HABILITADOS).toEqual(["claude"]);
-    expect(engineHabilitado("codex")).toBe(false);
-    expect(engineHabilitado("claude")).toBe(true);
-    expect(engineHabilitado("app")).toBe(true);
-    expect(resolveChatEngine("codex", ambos)).toEqual({ engine: "app", fallback: true });
-    expect(resolveChatEngine("codex", null)).toEqual({ engine: "app", fallback: true });
-    expect(fallbackNotice("codex")).toMatch(/Codex todavía no está habilitado/);
-    expect(fallbackNotice("claude")).toMatch(/no está instalado/);
+describe("#791 — los tres CLI habilitados en el chat, cada uno con su barrera verificada", () => {
+  it("instalado, atiende él; sin instalar, cae a la IA de la app y lo explica", () => {
+    const estados = [
+      { cli: "claude" as const, installed: true },
+      { cli: "codex" as const, installed: true },
+      { cli: "agy" as const, installed: false },
+    ];
+    expect(CHAT_CLIS_HABILITADOS).toEqual(["claude", "codex", "agy"]);
+    for (const e of ["claude", "codex", "agy", "app"] as const) expect(engineHabilitado(e)).toBe(true);
+    expect(resolveChatEngine("codex", estados)).toEqual({ engine: "codex", fallback: false });
+    expect(resolveChatEngine("agy", estados)).toEqual({ engine: "app", fallback: true });
+    expect(fallbackNotice("agy")).toMatch(/Antigravity no está instalado/);
   });
 });
 

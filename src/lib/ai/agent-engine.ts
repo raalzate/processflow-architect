@@ -43,10 +43,20 @@ export function motorDelConstructor(
   return { kind: "bloqueado", texto: avisoSinMotor() };
 }
 
+/**
+ * Motor del ANALISTA (feature 030, #791): el arnés del usuario cuando eligió el
+ * modo `cli` y el CLI está; si no, el local de siempre. A diferencia del
+ * constructor, el analista no escribe en el modelo —propone y genera
+ * artefactos—, así que el local sigue valiendo y es el respaldo.
+ */
+export function motorDelAnalista(mode: AiMode, disponible: { cli: boolean }): "cli" | "local" {
+  return mode === "cli" && disponible.cli ? "cli" : "local";
+}
+
 /** Aviso con salida para cuando no hay arnés ni nube encendida. */
 export function avisoSinMotor(): string {
   return (
     "El agente constructor no corre con la IA local: cambia tu modelo y un error del modelo chico no tiene vuelta atrás. " +
-    "En Ajustes, elegí el modo CLI (con Claude Code o Codex instalado) o el híbrido o remoto (IA remota, por API)."
+    "En Ajustes, elegí el modo CLI (con Claude Code, Codex o Antigravity instalado) o el híbrido o remoto (IA remota, por API)."
   );
 }

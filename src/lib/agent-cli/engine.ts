@@ -30,13 +30,13 @@ export interface EngineChoice {
  * elección (no se cae antes de saber, o el selector parpadearía al abrir).
  */
 /**
- * CLIs habilitados en el chat. Codex queda FUERA hasta verificar una barrera
- * de herramientas (#461, revisión): a Claude se le pasa una allowlist del MCP y
- * el CLI deniega el resto (verificado en vivo con `delete_view`); a Codex no hay
- * forma verificada de restringirlo, y con `codex exec` podría llamar tools
- * destructivas sin confirmación. Seguimiento en #462.
+ * CLIs habilitados en el chat: los que tienen una barrera de herramientas
+ * VERIFICADA en vivo. Desde la feature 030 (#791) son los tres: a Claude se le
+ * pasa una allowlist por flag; a Codex, `enabled_tools` del servidor MCP; a
+ * Antigravity, `enabledTools` más permisos de sesión. Un arnés nuevo no entra
+ * acá hasta comprobar que no puede llamar una tool que borra.
  */
-export const CHAT_CLIS_HABILITADOS: readonly CliId[] = ["claude"] as const;
+export const CHAT_CLIS_HABILITADOS: readonly CliId[] = CLI_IDS.filter((c) => !CLIS_SOLO_MOTOR.includes(c));
 
 export const engineHabilitado = (e: ChatEngine): boolean => !esCli(e) || CHAT_CLIS_HABILITADOS.includes(e);
 

@@ -45,6 +45,7 @@ import {
 import { runBuilderAgent, answerBuilderAgent } from "@/lib/ai/builder-agent";
 import type { BuilderRunState } from "@/lib/ai/builder-run";
 import { loadAiSettings, modelFor } from "@/lib/ai/remote-settings";
+import { motorAnalista } from "@/lib/ai/analyst-engine";
 import { leerRutaBase } from "@/lib/source-base";
 import { safeGraphToToon } from "@/lib/ai/graph-toon";
 import { extractDocumentText } from "@/lib/ai/document-extract";
@@ -736,6 +737,8 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         // Agente ReAct LOCAL en el renderer (LiteRT-LM / WebGPU). Sin genkit/main.
         const data = await runLitertAgent({
           modelFile: getSelectedLitertModelFile(),
+          // Feature 030: en modo «Arnés» razona el CLI del usuario; si no, el motor local.
+          motor: motorAnalista(loadAiSettings()),
           message: trimmed,
           // Pedido explícito del menú «+»: el agente genera ese kind sí o sí.
           requestedKind,
@@ -941,6 +944,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         let streamed = "";
         const data = await resumeLitertAgent({
           modelFile: getSelectedLitertModelFile(),
+          motor: motorAnalista(loadAiSettings()),
           message: msg.run.goal,
           graphData: graphData ?? undefined,
           catalog,

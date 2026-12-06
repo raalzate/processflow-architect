@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  clientConfigBlock,
   clientConfigJson,
+  directClientConfigBlock,
   directClientConfigJson,
   mcpUrl,
   readMcpPrefs,
@@ -60,5 +62,33 @@ describe("mcp-settings", () => {
       env: { ELECTRON_RUN_AS_NODE: "1", PROCESSFLOW_WORKSPACE: "/data/mcp-workspace" },
     });
     expect(JSON.parse(directClientConfigJson(launch, 7400)).mcpServers["processflow-architect"].env.PROCESSFLOW_MCP_PORT).toBe("7400");
+  });
+
+  // Feature 030 (#791): el mismo servidor, en el formato de cada arnés.
+  it("el bloque de la app sale en el formato del arnés elegido", () => {
+    expect(clientConfigBlock("codex", 8000).text).toBe('[mcp_servers.processflow-architect]\nurl = "http://127.0.0.1:8000/mcp"\n');
+    expect(JSON.parse(clientConfigBlock("agy", 8000).text).mcpServers["processflow-architect"]).toEqual({
+      serverUrl: "http://127.0.0.1:8000/mcp",
+    });
+    expect(JSON.parse(clientConfigBlock("opencode", 8000).text).mcp["processflow-architect"].type).toBe("remote");
+    expect(clientConfigBlock("claude", 8000).text).toBe(clientConfigJson(8000));
+  });
+
+  it("el bloque directo lleva binario, entrada y entorno en los cuatro arneses", () => {
+    const launch = { execPath: "/Apps/PF.app/Contents/MacOS/PF", entry: "/r/build/main/mcp-stdio.js", workspace: "/data/ws" };
+    const codex = directClientConfigBlock("codex", launch, 7400);
+    expect(codex.text).toContain('command = "/Apps/PF.app/Contents/MacOS/PF"');
+    expect(codex.text).toContain('ELECTRON_RUN_AS_NODE = "1"');
+    expect(codex.text).toContain('PROCESSFLOW_MCP_PORT = "7400"');
+    expect(codex.command).toContain("codex mcp add processflow-architect --env ELECTRON_RUN_AS_NODE=1");
+    expect(JSON.parse(directClientConfigBlock("agy", launch, 7331).text).mcpServers["processflow-architect"].env).toEqual({
+      ELECTRON_RUN_AS_NODE: "1",
+      PROCESSFLOW_WORKSPACE: "/data/ws",
+    });
+    expect(JSON.parse(directClientConfigBlock("opencode", launch, 7331).text).mcp["processflow-architect"].command).toEqual([
+      launch.execPath,
+      launch.entry,
+    ]);
+    expect(directClientConfigBlock("claude", launch, 7331).text).toBe(directClientConfigJson(launch, 7331));
   });
 });

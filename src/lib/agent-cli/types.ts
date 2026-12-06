@@ -15,11 +15,12 @@ export type CliId = "claude" | "codex" | "agy";
 export const CLI_IDS: readonly CliId[] = ["claude", "codex", "agy"] as const;
 
 /**
- * CLIs que sólo sirven de MOTOR de la app (generación de texto, feature 021) y no
- * entran al chat de la ficha: ahí el agente escribe por MCP, y sin una allowlist
- * de tools verificada no hay barrera contra una tool destructiva (#461).
+ * CLIs que sólo sirven de MOTOR de la app y no entran al chat de la ficha. Quedó
+ * vacío en la feature 030 (#791): Antigravity estaba acá por no tener una
+ * barrera de tools verificada (#461), y ya la tiene (`args.ts`, `agyChat`). Se
+ * conserva la lista: un arnés nuevo entra por acá hasta verificar la suya.
  */
-export const CLIS_SOLO_MOTOR: readonly CliId[] = ["agy"] as const;
+export const CLIS_SOLO_MOTOR: readonly CliId[] = [] as const;
 
 /** Cómo se ve cada CLI en la UI y cómo se instala si falta. */
 export const CLI_INFO: Record<CliId, { label: string; command: string; installUrl: string }> = {

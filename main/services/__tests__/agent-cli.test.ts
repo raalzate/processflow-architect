@@ -10,6 +10,7 @@ import {
   generateWithCli,
   resolveCli,
   resolveCliAsync,
+  prepararCwd,
   runAgentCli,
   type Proceso,
   type Spawn,
@@ -100,6 +101,25 @@ describe("cliStatus", () => {
       { cli: "codex", installed: false },
       // Antigravity también se reporta: Ajustes dice si está instalado al elegirlo como arnés.
       { cli: "agy", installed: false },
+    ]);
+  });
+
+  // #791: Codex dice su sesión con `codex login status` (por stderr); Antigravity no tiene cómo.
+  it("Codex informa la sesión; Antigravity queda sin afirmar", async () => {
+    const spawn: Spawn = (c, a) => {
+      const { p, stdout, stderr } = procesoFalso();
+      setTimeout(() => {
+        if (a.includes("login")) stderr.emit("data", "Not logged in\n");
+        else stdout.emit("data", c.endsWith("codex") ? "codex-cli 0.171.0\n" : "1.4.10\n");
+        p.emit("close", a.includes("login") ? 1 : 0);
+      }, 0);
+      return p;
+    };
+    const s = await cliStatus(deps(spawn, { exists: (p: string) => /\/\.local\/bin\/(codex|agy)$/.test(p) }));
+    expect(s).toEqual([
+      { cli: "claude", installed: false },
+      { cli: "codex", installed: true, version: "codex-cli 0.171.0", loggedIn: false },
+      { cli: "agy", installed: true, version: "1.4.10" },
     ]);
   });
 
@@ -348,5 +368,33 @@ describe("runAgentCli", () => {
     expect(r.ok).toBe(false);
     expect(eventos[0]).toMatchObject({ type: "error", message: expect.stringContaining("no respondió") });
     expect(proc!.p.killed).toEqual(["SIGTERM"]);
+  });
+});
+
+// #791: Antigravity lee la config MCP de su workspace; el main la escribe en una carpeta propia.
+describe("prepararCwd", () => {
+  const launch = { command: "agy", args: [] };
+
+  it("sin archivos ni subcarpeta usa el directorio neutral tal cual", () => {
+    expect(prepararCwd(launch, { cwd: "/datos/agent-cli" })).toBe("/datos/agent-cli");
+  });
+
+  it("escribe los archivos del lanzamiento en su subcarpeta y corre ahí", () => {
+    const escritos: [string, string][] = [];
+    const cwd = prepararCwd(
+      { ...launch, subdir: "agy-abc", files: [{ path: ".agents/mcp_config.json", content: "{}" }] },
+      { cwd: "/datos/agent-cli", writeFile: (d, c) => escritos.push([d, c]) }
+    );
+    expect(cwd).toBe(path.join("/datos/agent-cli", "agy-abc"));
+    expect(escritos).toEqual([[path.join("/datos/agent-cli", "agy-abc", ".agents", "mcp_config.json"), "{}"]]);
+  });
+
+  it("no escribe fuera de su carpeta ni acepta una subcarpeta que escape", () => {
+    const escritos: string[] = [];
+    const d = { cwd: "/datos/agent-cli", writeFile: (x: string) => escritos.push(x) };
+    expect(() => prepararCwd({ ...launch, subdir: "a", files: [{ path: "../../.zshrc", content: "x" }] }, d)).toThrow(/fuera/);
+    expect(escritos).toEqual([]);
+    const cwd = prepararCwd({ ...launch, subdir: "../../x", files: [{ path: "f", content: "" }] }, d);
+    expect(cwd).toBe(path.join("/datos/agent-cli", "x"));
   });
 });

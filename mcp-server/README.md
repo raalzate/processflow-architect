@@ -64,8 +64,12 @@ que cambia en cada arranque. Ahí la conexión directa necesita el repo clonado.
 **Con el repo clonado**:
 
 ```bash
-npm run mcp:config              # imprime el bloque JSON con las rutas absolutas de este clon
-npm run mcp:config -- --claude  # imprime el comando `claude mcp add-json … --scope user`
+npm run mcp:config                # bloque JSON (`mcpServers`) con las rutas absolutas de este clon
+npm run mcp:config -- --claude    # + el comando `claude mcp add-json … --scope user`
+npm run mcp:config -- --codex     # tabla TOML para `~/.codex/config.toml` + `codex mcp add …`
+npm run mcp:config -- --agy       # JSON de Antigravity (`~/.gemini/config/mcp_config.json`) + `agy mcp add …`
+npm run mcp:config -- --opencode  # JSON de opencode (clave `mcp`)
+npm run mcp:config -- --codex --command   # sólo el comando, para pegar o encadenar
 ```
 
 El bloque lanza `node <repo>/node_modules/tsx/dist/cli.mjs <repo>/mcp-server/index.ts --direct`:
@@ -81,6 +85,25 @@ Processflow Architect → Ajustes → Servidor MCP → «Activar servidor», y e
 
 Escucha sólo en `127.0.0.1`, está apagado por defecto y sólo existe mientras la app está
 abierta. Si tu cliente arranca con la app cerrada, este modo da error de conexión: usá el directo.
+
+### El bloque de cada arnés
+
+El servidor es el mismo; cambia dónde y cómo lo registra cada cliente. Ajustes → Servidor MCP y
+la guía `/mcp` de la app tienen un selector de arnés que arma el bloque (y el comando de alta de
+una línea, si el arnés lo tiene) con las rutas reales; en el repo lo hace `npm run mcp:config`.
+La fuente de esos formatos es `src/lib/harnesses.ts` (`mcpConfigBlock`).
+
+| Arnés | Archivo | Forma | Comando de alta |
+|---|---|---|---|
+| Claude Code | `.mcp.json` (proyecto) o alcance de usuario | `mcpServers.<n>` con `type: "http"\|"stdio"` | `claude mcp add-json <n> '<json>' --scope user` |
+| Codex | `~/.codex/config.toml` | tabla `[mcp_servers.<n>]` (`url`, o `command`/`args` y `[mcp_servers.<n>.env]`) | `codex mcp add <n> --url <url>` · `codex mcp add <n> --env K=V -- <comando>` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers.<n>` con `serverUrl` (HTTP) o `command`/`args`/`env` | `agy mcp add <n> <url>` · `agy mcp add -e K=V <n> -- <comando>` |
+| opencode | `opencode.json` | `mcp.<n>` con `type: "remote"\|"local"`, `command` como arreglo, `environment` | no tiene: se pega el bloque |
+
+Verificado en vivo (2026-12-06): Codex 0.171.0 (`codex mcp list` lee la tabla generada) y
+opencode 1.14.25 (conecta). El de Antigravity 1.4.10 se verificó en su forma de workspace
+(`.agents/mcp_config.json`, la que usa el chat de la ficha); el alta global con `agy mcp add`
+sigue el formato documentado y **no se ejecutó**.
 
 ### Repo — `.mcp.json`
 
@@ -213,7 +236,7 @@ lienzo; con dos homónimos la herramienta no elige: lo dice.
 | Herramienta | Para qué |
 |---|---|
 | `manage_collaboration` | Ramas, versiones, solicitudes de revisión y permisos del proyecto compartido (requiere la app). |
-| `list_skills` · `install_skill` | Instalar los skills de Claude Code con la configuración de este transporte inyectada. |
+| `list_skills` · `install_skill` | Instalar los skills en la carpeta que lee tu arnés, con la configuración de este transporte inyectada. `harness` (`auto` por defecto) se deduce de cómo se presenta el cliente: Claude Code → `.claude/skills`; Codex y Antigravity → `.agents/skills` (global de Antigravity: `~/.gemini/config/skills`); opencode → `.opencode/skills` (global: `~/.config/opencode/skills`). |
 
 ## Flujos típicos
 

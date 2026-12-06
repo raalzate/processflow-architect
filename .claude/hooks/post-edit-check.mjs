@@ -8,31 +8,33 @@
  *
  * Además marca `.git/gate-dirty` para que el hook Stop sepa que hay código sin verificar.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { readInput, loadConfig, deny, allow, targetPath, markGateDirty, underAny, REPO_ROOT } from "./harness.mjs";
+import { readInput, loadConfig, deny, allow, targetPaths, markGateDirty, underAny, REPO_ROOT } from "./harness.mjs";
 
 const input = await readInput();
 const config = loadConfig();
 if (!config) allow();
 
-const rel = targetPath(input);
-if (!rel || rel.startsWith("..")) allow();
-
-// Sólo código: editar un .md no ensucia el gate.
-const isCode = /\.(ts|tsx|mjs|js|jsx)$/.test(rel) && underAny(rel, config.gate?.codeGlobs ?? []);
-if (isCode) markGateDirty(config);
-
-if (!isCode) allow();
+// Sólo código: editar un .md no ensucia el gate. Un parche (Codex) puede traer varios archivos.
+const codigo = targetPaths(input).filter(
+  (r) => !r.startsWith("..") && /\.(ts|tsx|mjs|js|jsx)$/.test(r) && underAny(r, config.gate?.codeGlobs ?? []),
+);
+if (!codigo.length) allow();
+markGateDirty(config);
 
 const [cmd, ...baseArgs] = config.lint?.command ?? [];
 if (!cmd) allow();
 
-const res = spawnSync(cmd, [...baseArgs, config.lint?.fileFlag ?? "--file", rel], {
-  cwd: REPO_ROOT,
-  encoding: "utf8",
-});
-
-if (res.status && res.status !== 0) {
+for (const rel of codigo) {
+  // Un archivo que el parche BORRÓ no tiene nada que lintear.
+  if (!fs.existsSync(path.join(REPO_ROOT, rel))) continue;
+  const res = spawnSync(cmd, [...baseArgs, config.lint?.fileFlag ?? "--file", rel], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  if (!res.status) continue;
   deny(
     `LINT DEL REPO EN ROJO tras editar \`${rel}\`:\n\n` +
       `${(res.stdout || "").trim()}\n${(res.stderr || "").trim()}\n\n` +

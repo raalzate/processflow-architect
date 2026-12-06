@@ -5,19 +5,17 @@
  * Pilar 4: secretos, artefactos derivados e historia de git no los toca el agente.
  * La excepción legítima es que el humano haga el cambio él mismo.
  */
-import { readInput, loadConfig, deny, allow, targetPath, firstMatch } from "./harness.mjs";
+import { readInput, loadConfig, deny, allow, targetPaths, firstMatch } from "./harness.mjs";
 
 const input = await readInput();
 const config = loadConfig();
 if (!config) allow();
 
-const rel = targetPath(input);
-if (!rel) allow();
-
-// Fuera del repo: no es asunto de este hook.
-if (rel.startsWith("..")) allow();
-
-const hit = firstMatch(config.protectedPaths, rel);
+// Fuera del repo no es asunto de este hook. Un parche (Codex) trae varias rutas:
+// se frena en la primera protegida.
+const candidatas = targetPaths(input).filter((r) => !r.startsWith(".."));
+const rel = candidatas.find((r) => firstMatch(config.protectedPaths, r));
+const hit = rel ? firstMatch(config.protectedPaths, rel) : null;
 if (hit) {
   deny(
     `RUTA PROTEGIDA: \`${rel}\` no se edita desde el agente.\n` +

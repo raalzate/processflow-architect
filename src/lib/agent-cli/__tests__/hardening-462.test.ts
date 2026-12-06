@@ -51,6 +51,9 @@ describe("tope de gasto del CLI", () => {
     expect(dentroDelTope(5, 5)).toBe(false);
     expect(dentroDelTope(999, null)).toBe(true);
     expect(mensajeTope(5.02, 5)).toMatch(/US\$ 5\.02 de US\$ 5\.00.*Ajustes/);
+    // Feature 030: nombra al arnés activo, no a uno fijo.
+    expect(mensajeTope(5.02, 5, "Codex")).toMatch(/tope de gasto de Codex/);
+    expect(mensajeTope(5.02, 5)).not.toMatch(/Claude Code/);
     expect(formatoUsd(0.1)).toBe("US$ 0.10");
   });
 });

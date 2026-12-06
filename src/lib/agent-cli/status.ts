@@ -22,6 +22,16 @@ export function parseAuthStatus(stdout: string): boolean | undefined {
 }
 
 /**
+ * Sesión de Codex según `codex login status` (#791): escribe «Logged in using
+ * …» o «Not logged in» (verificado con codex-cli 0.171.0; puede salir por
+ * stdout o por stderr). Otra cosa = no se sabe, y no se afirma nada.
+ */
+export function parseCodexLogin(salida: string): boolean | undefined {
+  if (/\bnot logged in\b/i.test(salida)) return false;
+  return /\blogged in\b/i.test(salida) ? true : undefined;
+}
+
+/**
  * Ruta absoluta que imprimió `command -v` en una shell de login. Una shell
  * interactiva puede imprimir ruido antes (banners, avisos de nvm): vale la
  * ÚLTIMA línea que sea una ruta absoluta terminada en el nombre del comando.

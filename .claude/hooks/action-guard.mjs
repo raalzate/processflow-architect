@@ -15,7 +15,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { readInput, loadConfig, deny, allow, targetPath, REPO_ROOT } from "./harness.mjs";
+import { readInput, loadConfig, deny, allow, targetPaths, REPO_ROOT } from "./harness.mjs";
 
 const input = await readInput();
 const config = loadConfig();
@@ -25,9 +25,10 @@ if (!spec?.marker) allow();
 const marker = path.join(REPO_ROOT, spec.marker);
 if (!fs.existsSync(marker)) allow();
 
-const rel = targetPath(input);
 // Fuera del repo (scratchpad, temporales): escribir ahí es parte de pensar la respuesta.
-if (!rel || rel.startsWith("..")) allow();
+// Un parche (Codex) puede tocar varias rutas: alcanza con que UNA sea del repo.
+const rel = targetPaths(input).find((r) => !r.startsWith(".."));
+if (!rel) allow();
 
 let pedido = "";
 try {

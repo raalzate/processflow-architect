@@ -24,7 +24,9 @@ describe("modelo del chat", () => {
 
   it("Codex recibe el modelo con -m, antes del prompt", () => {
     const l = buildLaunch({ cli: "codex", ...base, model: "gpt-x" });
-    expect(l.args.indexOf("-m")).toBeLessThan(l.args.indexOf("--"));
+    expect(l.args[l.args.indexOf("-m") + 1]).toBe("gpt-x");
+    // #791: el prompt ya no es un argumento; `-` (stdin) cierra la línea.
+    expect(l.args.indexOf("-m")).toBeLessThan(l.args.lastIndexOf("-"));
   });
 
   it("la lista ofrece el predeterminado y los alias de Claude", () => {

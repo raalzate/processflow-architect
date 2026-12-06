@@ -3,11 +3,11 @@
  *
  * Verificado en vivo con Claude Code 2.1.293 el 2026-10-07 contra el MCP de la
  * app: `-p` + `stream-json` + `--mcp-config` (http) + `--allowedTools` conecta
- * el servidor y restringe al agente a las tools de la app. Codex sigue el
- * contrato documentado de `codex exec --json`; no se verificó en vivo (no está
- * instalado en la máquina de desarrollo), y queda declarado. Antigravity
- * (`agy` 1.4.10) se verificó en vivo el 2026-10-29 sólo como generador de texto:
- * prompt por stdin en `stream-json` y eventos `step_update`/`result`.
+ * el servidor y restringe al agente a las tools de la app. Codex (0.171.0) y
+ * Antigravity (`agy` 1.4.10) se verificaron en vivo el 2026-12-06 (feature 030,
+ * #791) contra el MCP: los dos conectan, llaman SÓLO las tools de la lista
+ * permitida y no ejecutan shell ni leen archivos fuera de lo adjuntado. Cómo se
+ * logra en cada uno está junto a su lanzamiento, más abajo.
  */
 
 import { MCP_SERVER_NAME, type CliId } from "./types";
@@ -60,6 +60,17 @@ export interface Launch {
    * Verificado en vivo con Claude Code 2.1.293.
    */
   stdin?: string;
+  /**
+   * Archivos que el main escribe en el directorio de trabajo ANTES de lanzar
+   * (#791). Antigravity no acepta la config MCP por flag: la lee de
+   * `.agents/mcp_config.json` de su workspace. Rutas relativas, nunca con `..`.
+   */
+  files?: { path: string; content: string }[];
+  /**
+   * Subcarpeta del directorio neutral donde corre este lanzamiento. Con `files`
+   * es obligatoria: dos fichas abiertas a la vez no pueden pisarse la config.
+   */
+  subdir?: string;
 }
 
 export const DEFAULT_MAX_TURNS = 25;
@@ -86,11 +97,24 @@ export interface GenerateInput {
 }
 
 /**
- * Codex (sin verificar en vivo) sigue recibiendo el prompt como argumento:
- * SIEMPRE al final, detrás de `--` (#461). Como argumento suelto, un mensaje que
- * empieza con «-» lo leía el CLI como un flag. Claude lo recibe por stdin (#462).
+ * Codex sin lo que el usuario tenga configurado (#791): `--ignore-user-config`
+ * deja afuera su `config.toml` —otros servidores MCP, hooks, permisos— y la
+ * sesión (login) sigue saliendo de `CODEX_HOME`; `--ignore-rules`, sus reglas
+ * de ejecución. Es el equivalente de `SIN_AJUSTES_AJENOS`. Verificado en vivo
+ * con codex-cli 0.171.0.
  */
-const finDeFlags = (prompt: string): string[] => ["--", prompt];
+export const CODEX_SIN_AJUSTES_AJENOS = ["--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"] as const;
+
+/**
+ * `-` final: Codex lee el prompt de stdin (#791), igual que Claude desde #462.
+ * Antes iba como argumento detrás de `--`, con el tope de argv (`E2BIG`) que un
+ * prompt con el grafo en TOON pasaba.
+ */
+const PROMPT_POR_STDIN = "-";
+
+/** Los CLI sin flag de prompt de sistema lo reciben dentro del mensaje. */
+const conSistema = (system: string | undefined, prompt: string): string =>
+  system?.trim() ? `${system}\n\n---\n\n${prompt}` : prompt;
 
 /**
  * Mensaje de entrada de `agy --input-format stream-json`: un objeto por línea con
@@ -102,11 +126,9 @@ export const agyStdin = (prompt: string): string =>
 
 export function buildGenerateLaunch(input: GenerateInput): Launch {
   if (input.cli === "agy") {
-    // Sin flag de prompt de sistema: va dentro del mensaje, como en Codex.
-    const prompt = input.system ? `${input.system}\n\n---\n\n${input.prompt}` : input.prompt;
     return {
       command: "agy",
-      stdin: agyStdin(prompt),
+      stdin: agyStdin(conSistema(input.system, input.prompt)),
       // `-p=` vacío: el turno sale de stdin. `-p` suelto se tragaba el flag que
       // lo seguía como prompt (verificado), por eso va pegado y al final.
       args: ["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "-p="],
@@ -137,9 +159,12 @@ export function buildGenerateLaunch(input: GenerateInput): Launch {
       ],
     };
   }
-  // Codex no tiene prompt de sistema por flag: va dentro del mensaje.
-  const prompt = input.system ? `${input.system}\n\n---\n\n${input.prompt}` : input.prompt;
-  return { command: "codex", args: ["exec", "--json", "--skip-git-repo-check", ...finDeFlags(prompt)] };
+  return {
+    command: "codex",
+    stdin: conSistema(input.system, input.prompt),
+    // Generador puro: sin shell y en sandbox de sólo lectura, lo que piensa vuelve como texto.
+    args: ["exec", "--json", ...CODEX_SIN_AJUSTES_AJENOS, "-s", "read-only", "-c", "features.shell_tool=false", PROMPT_POR_STDIN],
+  };
 }
 
 /**
@@ -171,10 +196,94 @@ export function claudeMcpConfig(mcpUrl: string): string {
   return JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: { type: "http", url: mcpUrl } } });
 }
 
+/** Hash corto y estable (djb2) para nombrar la carpeta de un lanzamiento. */
+const huella = (texto: string): string => {
+  let h = 5381;
+  for (let i = 0; i < texto.length; i++) h = ((h << 5) + h + texto.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+};
+
+/**
+ * Codex (#791). La barrera, verificada en vivo con codex-cli 0.171.0:
+ * - `enabled_tools`: el servidor MCP sólo expone la lista permitida (pedirle
+ *   `list_icons` fuera de la lista dio «no existe»);
+ * - `default_tools_approval_mode="approve"`: sin esto `exec` rechaza TODA tool
+ *   MCP («requires approval, but approval policy is never»);
+ * - `features.shell_tool=false` sin carpetas adjuntas: no hay shell que correr;
+ *   con carpetas la necesita para leerlas, y queda en sandbox de sólo lectura.
+ * `-s` y `-C` van ANTES de `resume`: ese subcomando no los acepta.
+ */
+function codexChat(input: LaunchInput, dirs: string[]): Launch {
+  const servidor = `mcp_servers.${MCP_SERVER_NAME}`;
+  const previos = ["-s", "read-only", ...(dirs[0] ? ["-C", dirs[0]] : [])];
+  const comunes = [
+    "--json",
+    ...CODEX_SIN_AJUSTES_AJENOS,
+    "-c",
+    `${servidor}.url="${input.mcpUrl}"`,
+    "-c",
+    `${servidor}.enabled_tools=${JSON.stringify(CHAT_MCP_TOOLS)}`,
+    "-c",
+    `${servidor}.default_tools_approval_mode="approve"`,
+    ...(dirs.length ? [] : ["-c", "features.shell_tool=false"]),
+    ...(input.model ? ["-m", input.model] : []),
+    PROMPT_POR_STDIN,
+  ];
+  return {
+    command: "codex",
+    // El contexto de la caja va sólo en el primer mensaje: al reanudar ya está en la sesión.
+    stdin: input.sessionId ? input.prompt : conSistema(input.systemPrompt, input.prompt),
+    args: ["exec", ...previos, ...(input.sessionId ? ["resume", input.sessionId] : []), ...comunes],
+  };
+}
+
+/** Permisos de Antigravity para el chat: sólo el MCP de la app; ni shell ni escritura. */
+export function agyPermisos(conCarpetas: boolean): { permissions: { allow: string[]; deny: string[] } } {
+  return {
+    permissions: {
+      allow: [`mcp(${MCP_SERVER_NAME}/*)`],
+      // Sin carpetas adjuntas tampoco lee archivos: no tiene nada que leer.
+      deny: ["command(*)", "write_file(*)", ...(conCarpetas ? [] : ["read_file(*)"])],
+    },
+  };
+}
+
+/** `.agents/mcp_config.json` del workspace de Antigravity: el MCP de la app y su lista permitida. */
+export function agyMcpConfig(mcpUrl: string): string {
+  return JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: { serverUrl: mcpUrl, enabledTools: [...CHAT_MCP_TOOLS] } } }, null, 2);
+}
+
+/**
+ * Antigravity (#791). No tiene config MCP por flag: la lee del workspace, así
+ * que el lanzamiento declara el archivo y el main lo escribe en una carpeta
+ * propia (por caja: la URL lleva el `?focus=`). La barrera, verificada en vivo
+ * con agy 1.4.10: `enabledTools` limita el servidor a la lista permitida, y
+ * `--settings` —sólo para esta sesión, no se guarda— permite ese MCP y deniega
+ * shell y escritura (en modo `-p` lo que pide permiso se deniega solo).
+ */
+function agyChat(input: LaunchInput, dirs: string[]): Launch {
+  return {
+    command: "agy",
+    stdin: agyStdin(input.sessionId ? input.prompt : conSistema(input.systemPrompt, input.prompt)),
+    subdir: `agy-${huella(input.mcpUrl)}`,
+    files: [{ path: ".agents/mcp_config.json", content: agyMcpConfig(input.mcpUrl) }],
+    args: [
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--disable-slash-commands",
+      "--settings",
+      JSON.stringify(agyPermisos(dirs.length > 0)),
+      ...dirs.flatMap((d) => ["--add-dir", d]),
+      ...(input.model ? ["--model", input.model] : []),
+      ...(input.sessionId ? ["--conversation", input.sessionId] : []),
+      "-p=",
+    ],
+  };
+}
+
 export function buildLaunch(input: LaunchInput): Launch {
-  // Antigravity no tiene config MCP en línea ni allowlist de tools verificada:
-  // sin esa barrera no entra al chat de la ficha (ver `CLIS_SOLO_MOTOR`).
-  if (input.cli === "agy") throw new Error("Antigravity sólo está disponible como motor de la app, no en el chat de la ficha.");
   const maxTurns = String(input.maxTurns ?? DEFAULT_MAX_TURNS);
   const dirs = carpetasValidas(input.dirs);
   if (input.cli === "claude") {
@@ -209,20 +318,5 @@ export function buildLaunch(input: LaunchInput): Launch {
       ],
     };
   }
-  // Codex: el MCP se pasa como override de config (no hay flag inline de JSON).
-  const mcp = ["-c", `mcp_servers.${MCP_SERVER_NAME}.url="${input.mcpUrl}"`];
-  // Codex lee desde su directorio de trabajo (sandbox de sólo lectura por defecto
-  // en `exec`): la primera carpeta adjunta es ese directorio. Sin verificar en vivo.
-  const comunes = [
-    "--json",
-    ...mcp,
-    ...(input.model ? ["-m", input.model] : []),
-    ...(dirs[0] ? ["-C", dirs[0], "--sandbox", "read-only"] : []),
-  ];
-  return {
-    command: "codex",
-    args: input.sessionId
-      ? ["exec", "resume", input.sessionId, ...comunes, ...finDeFlags(input.prompt)]
-      : ["exec", ...comunes, ...finDeFlags(input.prompt)],
-  };
+  return input.cli === "agy" ? agyChat(input, dirs) : codexChat(input, dirs);
 }

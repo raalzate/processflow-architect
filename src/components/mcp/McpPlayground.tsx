@@ -122,9 +122,9 @@ export function McpPlayground() {
           <FlaskConical className="w-5 h-5" /> Playground
         </CardTitle>
         <CardDescription className="mt-1.5">
-          Prueba las herramientas sin Claude Code: elige una, edita los argumentos y ejecútala. Usa el
+          Prueba las herramientas sin un agente externo: elige una, edita los argumentos y ejecútala. Usa el
           mismo workspace que los clientes externos — un diagrama creado aquí puede seguirse desde
-          Claude Code (y <code>export_to_app</code> lo manda al lienzo).
+          tu agente (y <code>export_to_app</code> lo manda al lienzo).
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
