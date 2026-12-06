@@ -373,7 +373,7 @@ export default function DocsPage() {
                   <p>
                     Se crean con <b className="text-foreground">«+ Nueva vista»</b> en la barra
                     inferior, se reordenan arrastrando su pestaña y también pueden llegar
-                    directamente desde Claude Code vía MCP (<i>export_as_view</i>).
+                    directamente desde tu agente (Claude Code, Codex, Antigravity…) vía MCP (<i>export_as_view</i>).
                   </p>
                   <p>
                     El panel <b className="text-foreground">«Vistas»</b> del sidebar lista cada

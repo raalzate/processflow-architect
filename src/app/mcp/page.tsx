@@ -118,7 +118,7 @@ const TOOLS: { name: string; desc: string }[] = [
 ];
 
 const STEPS: { icon: React.ElementType; title: string; body: string }[] = [
-  { icon: Plug, title: "1 · Conectar", body: "Activa el servidor en Ajustes → Servidor MCP y añade el bloque HTTP en tu cliente (Claude Code / Codex). Alternativa dev: abrir el repo, que trae el modo stdio en .mcp.json." },
+  { icon: Plug, title: "1 · Conectar", body: "Activa el servidor en Ajustes → Servidor MCP y añade el bloque de tu arnés (Claude Code, Codex, Antigravity u opencode). Alternativa dev: abrir el repo, que trae el modo stdio en .mcp.json." },
   { icon: Sparkles, title: "2 · Instalar el skill", body: "Pídele «instala el skill de Processflow en este proyecto» (install_skill) o descárgalo aquí abajo. Llega con la configuración de tu servidor inyectada." },
   { icon: Wrench, title: "3 · Ingesta", body: "El agente llama get_app_state y describe_notation: sabe qué proyecto tienes abierto y qué tipos son válidos antes de construir nada." },
   { icon: BookOpen, title: "4 · Leer lo que ya hiciste", body: "list_views / get_view traen tus vistas (incluso de otro proyecto guardado) y list_artifacts / get_artifact los documentos que generó la IA local: el agente continúa y cita tu trabajo en vez de rehacerlo." },
@@ -240,10 +240,10 @@ export default function McpGuidePage() {
       <header className="bg-card border-b shadow-xs w-full p-4 z-10 flex justify-between items-center">
         <div>
           <h1 className="text-xl font-bold text-foreground font-headline flex items-center gap-2">
-            <Plug className="w-5 h-5" /> Guía MCP · Diseñar con Claude Code
+            <Plug className="w-5 h-5" /> Guía MCP · Diseñar con tu agente
           </h1>
           <p className="text-sm text-muted-foreground">
-            Conecta Claude Code / Codex al servidor MCP para diseñar diagramas desde tus documentos y traerlos al lienzo.
+            Conecta Claude Code, Codex, Antigravity u opencode al servidor MCP para diseñar diagramas desde tus documentos y traerlos al lienzo.
           </p>
         </div>
         <Button asChild variant="outline">
@@ -287,7 +287,7 @@ export default function McpGuidePage() {
                 </CardTitle>
                 <CardDescription>
                   Un servidor <b>MCP (Model Context Protocol)</b> que expone herramientas para que
-                  un agente (Claude Code, Codex…) <b>diseñe diagramas</b> — Event Storming DDD, BPMN, C4, UML —
+                  un agente (Claude Code, Codex, Antigravity, opencode…) <b>diseñe diagramas</b> — Event Storming DDD, BPMN, C4, UML —
                   analizando tus documentos, y los exporte al formato que esta app importa. Todo local, sin nube.
                 </CardDescription>
               </CardHeader>
@@ -434,7 +434,7 @@ export default function McpGuidePage() {
                   <Terminal className="w-5 h-5" /> Prompt de ejemplo
                 </CardTitle>
                 <CardDescription>
-                  Pégalo en Claude Code apuntando a tus propios documentos. Si trabajas con el
+                  Pégalo en tu agente apuntando a tus propios documentos. Si trabajas con el
                   repo, también existe el skill <code>/disenar-diagrama</code> (en{" "}
                   <code>.claude/skills/</code>) que guía todo el flujo automáticamente:
                 </CardDescription>

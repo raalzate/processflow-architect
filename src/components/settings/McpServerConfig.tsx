@@ -144,7 +144,7 @@ export function McpServerConfig() {
               </span>
             </CardTitle>
             <CardDescription className="mt-1.5">
-              Permite que <b>Claude Code / Codex</b> se conecten a esta app para diseñar
+              Permite que <b>tu agente</b> (Claude Code, Codex, Antigravity, opencode) se conecte a esta app para diseñar
               diagramas que llegan directo al lienzo. Sólo escucha en tu equipo
               (127.0.0.1). Ver la <Link href="/mcp" className="underline text-primary">guía MCP</Link>.
             </CardDescription>

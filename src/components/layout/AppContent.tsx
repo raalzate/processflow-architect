@@ -706,7 +706,7 @@ const McpImportBridge = () => {
         handleCreateProjectFromContent(name, content as GraphData);
         toast({
           title: "Diagrama recibido por MCP",
-          description: `"${name}" llegó desde tu agente (Claude Code) y se cargó en el lienzo.`,
+          description: `"${name}" llegó desde tu agente y se cargó en el lienzo.`,
         });
         successful = true;
       } catch (e: any) {
@@ -794,7 +794,7 @@ const WelcomeScreen = () => {
         Crea un nuevo proyecto desde la barra superior y diséñalo en la pestaña{" "}
         <span className="font-medium text-primary">Modelo</span>, o{" "}
         <span className="font-medium text-foreground">arrastra aquí un .json</span>{" "}
-        exportado (p. ej. por Claude Code vía MCP).
+        exportado (p. ej. por tu agente vía MCP).
       </p>
 
       <div className="mt-6 flex items-center gap-3">

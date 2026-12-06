@@ -1597,7 +1597,7 @@ const EditNodeDialog: React.FC<{
       await navigator.clipboard.writeText(prompt);
       toast({
         title: "Listo para el agente",
-        description: `Servidor MCP activo en ${estado.url}. El prompt está en el portapapeles: pegalo en Claude Code o Codex.`,
+        description: `Servidor MCP activo en ${estado.url}. El prompt está en el portapapeles: pegalo en tu agente (Claude Code, Codex, Antigravity…).`,
       });
     } catch (e: any) {
       toast({ variant: "destructive", title: "No se pudo preparar la entrega", description: String(e?.message ?? e) });
@@ -1795,7 +1795,7 @@ const EditNodeDialog: React.FC<{
                   variant="ghost"
                   className="h-7 w-7"
                   onClick={() => void enviarAlAgente()}
-                  label="Enviar al agente externo (Claude Code / Codex): enciende el servidor MCP y copia el prompt"
+                  label="Enviar al agente externo (Claude Code, Codex, Antigravity…): enciende el servidor MCP y copia el prompt"
                   icon={<Plug className="h-4 w-4" />}
                 />
               )}

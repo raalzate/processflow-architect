@@ -253,10 +253,10 @@ export function RemoteAiConfig() {
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              Las sugerencias, las tareas de IA y el Constructor razonan con tu {arnesLabel}; lo que se
+              Las sugerencias, las tareas de IA, el Constructor y el Analista del chat razonan con tu {arnesLabel}; lo que se
               escribe en el lienzo lo hace la app con sus propias herramientas y confirmaciones. Sin llave
               en la app: usa tu sesión. Cada llamada tarda unos segundos y la factura tu cuenta del arnés.
-              El Analista del panel sigue en el motor local.
+              Si el arnés no está instalado, se usa la IA local como respaldo.
             </p>
             {!isDesktop && (
               <p className="rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-warning-foreground">
@@ -275,8 +275,8 @@ export function RemoteAiConfig() {
             {/* #462: instalado no implica sesión iniciada. */}
             {cli?.installed && cli.loggedIn === false && (
               <p className="rounded-md border border-warning-border bg-warning-surface px-3 py-2 text-xs text-warning-foreground">
-                Claude Code está instalado pero sin sesión iniciada: abrí una terminal, corré <code>claude</code> y
-                entrá con tu cuenta.
+                {CLI_INFO[arnes].label} está instalado pero sin sesión iniciada: abrí una terminal, corré{" "}
+                <code>{CLI_INFO[arnes].command}</code> y entrá con tu cuenta.
               </p>
             )}
             {cli?.installed && (
