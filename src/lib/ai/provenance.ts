@@ -7,6 +7,7 @@
 // a una etiqueta honesta, incluida la degradación a local cuando falta la llave.
 // =============================================================================
 
+import { motorDelAnalista } from "./agent-engine";
 import {
   type AiRemoteSettings,
   type KeyStatus,
@@ -158,16 +159,27 @@ export function describeEngine(
  * lo había atendido el proveedor remoto (#358). Los ajustes entran sólo para
  * mantener la firma del badge; lo único que decide es si el equipo tiene motor.
  *
- * Feature 021: el CONSTRUCTOR sí pasa por el router (`deps.generate → route`),
- * así que en modo `cli` razona en Claude Code; el ANALISTA sigue llamando al
- * motor local directo (declarado como siguiente paso). El badge del panel
- * describe el peor caso honesto: lo que seguro corre local.
+ * Feature 021: el CONSTRUCTOR pasa por el router (`deps.generate → route`).
+ * Feature 030: el ANALISTA también, pero sólo en modo `cli` con el arnés
+ * disponible (`motorDelAnalista`); en los demás modos sigue en el motor local,
+ * y eso es lo que dice el badge.
  */
 export function describeAgentEngine(
-  _settings: AiRemoteSettings,
+  settings: AiRemoteSettings,
   _keys?: KeyStatus,
   ctx?: ContextoLocal
 ): EngineDescription {
+  // Feature 030: en modo «Arnés» el analista razona en el CLI del usuario, igual
+  // que el resto de la app. Sin CLI sigue abajo, con el local de respaldo.
+  if (settings.mode === "cli" && motorDelAnalista(settings.mode, { cli: ctx?.cliDisponible ?? true }) === "cli") {
+    const arnes = CLI_INFO[harnessOf(settings)].label;
+    return {
+      available: true,
+      isLocal: false,
+      label: arnes,
+      detail: `El agente del chat razona en tu ${arnes} (con tu sesión, sin llave en la app); los artefactos los arma la app`,
+    };
+  }
   const hayLocal = ctx ? puedeUsarIaLocal(ctx.estadoLocal) : true;
   if (!hayLocal) {
     return sinIa(
@@ -180,6 +192,6 @@ export function describeAgentEngine(
     available: true,
     isLocal: true,
     label: "IA local",
-    detail: "El agente del chat razona siempre en tu equipo (LiteRT-LM), aunque tengas un proveedor de nube configurado",
+    detail: "El agente del chat razona en tu equipo (LiteRT-LM), aunque tengas un proveedor de nube configurado",
   };
 }

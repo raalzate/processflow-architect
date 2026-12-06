@@ -12,6 +12,7 @@
  */
 
 import { litertGenerate, createLitertConversation } from "./litert-engine";
+import type { AgentMotor } from "./agent-motor";
 import { safeGraphToToon, TOON_LEGEND } from "./graph-toon";
 import { construirConocimiento } from "../ontology/conocimiento";
 import { contextoParaIA, focoDeTexto, LEYENDA_CONOCIMIENTO } from "../ontology/context";
@@ -79,8 +80,22 @@ export interface LitertAgentResult {
   hint?: AgentHint;
 }
 
+/** El motor local: conversación viva del engine (reusa el contexto ya procesado). */
+const motorLocal = (modelFile: string): AgentMotor => ({
+  generate: (messages) => litertGenerate(modelFile, messages),
+  conversation: (system) => createLitertConversation(modelFile, system),
+});
+
+/** Con qué razona esta corrida: el motor que pasó la app o, sin él, el local. */
+const motorDe = (input: LitertAgentInput): AgentMotor => input.motor ?? motorLocal(input.modelFile);
+
 export interface LitertAgentInput {
   modelFile: string;
+  /**
+   * Motor de esta corrida (feature 030). Ausente = LiteRT local. En modo «Arnés»
+   * la app pasa uno que genera con el CLI del usuario (`agent-motor.ts`).
+   */
+  motor?: AgentMotor;
   message: string;
   history?: { role: "user" | "assistant"; content: string }[];
   graphData?: any;
@@ -639,7 +654,7 @@ export function historyBlock(history: LitertAgentInput["history"]): string {
  * artefactos para el `kind` dado → la salida sigue el formato esperado por preset.
  */
 async function genDocument(
-  modelFile: string,
+  motor: AgentMotor,
   kind: string,
   title: string,
   instructions: string,
@@ -653,7 +668,7 @@ async function genDocument(
     // escribe un modelador DDD (eso metía Bounded Contexts donde no hay).
     `Eres ${n.analystRole}. Generas documentos claros, en español, en Markdown. Usa el vocabulario y los nombres REALES del modelo (${n.modelLabel}, notación ${n.label}). Responde SÓLO con el Markdown del documento, sin preámbulos.` +
     (def.promptHint ? `\nGuía de formato (${def.label}): ${def.promptHint}` : "");
-  return litertGenerate(modelFile, [
+  return motor.generate([
     { role: "system", content: sys },
     { role: "user", content: `Documento: "${title}" (tipo: ${kind}).\nInstrucciones: ${instructions}${ctx}` },
   ]);
@@ -661,7 +676,7 @@ async function genDocument(
 
 /** Genera un DIAGRAMA mermaid usando el tipo y la guía del registro para el `kind`. */
 async function genDiagram(
-  modelFile: string,
+  motor: AgentMotor,
   kind: string,
   title: string,
   instructions: string,
@@ -678,7 +693,7 @@ async function genDiagram(
     "\nREGLAS: (1) Todo `subgraph` DEBE ser `subgraph id[\"Título con espacios\"]` — nunca `subgraph Título con espacios`. (2) Los ids de nodo son alfanuméricos sin espacios ni paréntesis; el texto visible va entre corchetes: `id[\"Texto (con paréntesis) ok\"]`. (3) Etiquetas de arista entre comillas: `A -- \"texto\" --> B`." +
     (def.mermaidKind ? `\nUsa un diagrama de tipo: ${def.mermaidKind}.` : "") +
     (def.promptHint ? `\nGuía (${def.label}): ${def.promptHint}` : "");
-  const raw = await litertGenerate(modelFile, [
+  const raw = await motor.generate([
     { role: "system", content: sys },
     { role: "user", content: `Diagrama: "${title}" (tipo: ${kind}).\nInstrucciones: ${instructions}${ctx}` },
   ]);
@@ -798,7 +813,7 @@ export async function runLitertAgent(entrada: LitertAgentInput): Promise<LitertA
       });
     }
     const chatSystem = `${persona}${vocabRule}\n\nResponde de forma directa, clara y en español. NO generes documentos ni diagramas ni ningún artefacto; solo conversa, responde y explica.${ctx}`;
-    const convo = await createLitertConversation(input.modelFile, chatSystem);
+    const convo = await motorDe(input).conversation(chatSystem);
     let reply: string;
     try {
       reply = (await convo.send(input.message, input.onReplyToken)).trim();
@@ -855,7 +870,7 @@ Si el usuario solo pregunta o conversa, responde directamente con {"final":"..."
   // vez (queda en el KV-cache) y cada turno sólo agrega la observación nueva. Antes
   // se recreaba la conversación y se reenviaba el transcript entero por turno, lo
   // que re-procesaba el grafo/contexto en cada iteración (el mayor costo local).
-  const convo = await createLitertConversation(input.modelFile, system);
+  const convo = await motorDe(input).conversation(system);
   const NEXT = `\n\nResponde con el JSON de la próxima acción, o {"final":"..."} si ya puedes responder.`;
   let nextUser = input.message + NEXT;
   let reply = "";
@@ -899,12 +914,12 @@ Si el usuario solo pregunta o conversa, responde directamente con {"final":"..."
     steps.push({ type: "action", tool: action, content: `${title} (${kind})` });
     try {
       if (action === "generate_document") {
-        const md = await genDocument(input.modelFile, kind, title, a.instructions || "", ctx, notationId);
+        const md = await genDocument(motorDe(input), kind, title, a.instructions || "", ctx, notationId);
         artifacts.push({ kind, render: "markdown", title, payload: { markdown: md } });
         nextUser = `Observación: documento "${title}" (${kind}) generado.${NEXT}`;
         steps.push({ type: "observation", content: `Documento "${title}" generado.` });
       } else if (action === "generate_diagram") {
-        const code = await genDiagram(input.modelFile, kind, title, a.instructions || "", ctx, notationId);
+        const code = await genDiagram(motorDe(input), kind, title, a.instructions || "", ctx, notationId);
         artifacts.push({ kind, render: "mermaid", title, payload: { code } });
         nextUser = `Observación: diagrama "${title}" (${kind}) generado.${NEXT}`;
         steps.push({ type: "observation", content: `Diagrama "${title}" generado.` });
@@ -964,7 +979,7 @@ IMPORTANTE sobre el JSON: dentro de los textos NO uses comillas dobles (usá 'si
 
 ${exploreToolMenu(cat, Math.round(techo * 0.4), undefined, false)}${clamp(ctx, Math.round(techo * 0.6))}`;
 
-  const convo = await createLitertConversation(input.modelFile, system);
+  const convo = await motorDe(input).conversation(system);
   const NEXT = `\n\nResponde con el JSON del próximo paso.`;
   let nextUser = `${input.message}${NEXT}`;
   let reply = "";
@@ -1377,7 +1392,7 @@ IMPORTANTE sobre el JSON: dentro de los textos NO uses comillas dobles (usá 'si
 
 ${exploreToolMenu(cat, invMax, input.requestedKind)}${clamp(ctx, ctxMax)}${memoryBlock(state, Math.round(techo * 0.5))}`;
 
-  const convo = await createLitertConversation(input.modelFile, system);
+  const convo = await motorDe(input).conversation(system);
   const NEXT = `\n\nResponde con el JSON del próximo paso.`;
   let nextUser = deps.seed ? `${deps.seed}${NEXT}` : `${input.message}${NEXT}`;
   let reply = "";
@@ -1398,18 +1413,17 @@ ${exploreToolMenu(cat, invMax, input.requestedKind)}${clamp(ctx, ctxMax)}${memor
     const consolidado = `\n\n${clamp(consolidationPrompt(state), techo)}`;
 
     if (action === "generate_diagram") {
-      const code = await genDiagram(input.modelFile, kind, title, instrucciones, consolidado, notationId);
+      const code = await genDiagram(motorDe(input), kind, title, instrucciones, consolidado, notationId);
       artifacts.push({ kind, render: "mermaid", title, payload: { code } });
       return;
     }
-    let md = await genDocument(input.modelFile, kind, title, instrucciones, consolidado, notationId);
+    let md = await genDocument(motorDe(input), kind, title, instrucciones, consolidado, notationId);
 
     // Un documento que sólo repite los nodos del lienzo no sirve para nada: se
     // pide UNA reescritura con la regla al frente. Si insiste, se avisa abajo.
     if (looksLikeNodeDump(md, state)) {
       steps.push({ type: "observation", content: "El borrador repetía los elementos del modelo: pido reescritura." });
-      md = await genDocument(
-        input.modelFile,
+      md = await genDocument(motorDe(input),
         kind,
         title,
         `${instrucciones}\n\nEl borrador anterior era un VOLCADO: listaba los nombres de los elementos del diagrama como si fueran hallazgos. Reescribilo: cada punto es una afirmación sobre el sistema con su consecuencia, y los elementos van SÓLO en la cita.`,
@@ -1425,7 +1439,7 @@ ${exploreToolMenu(cat, invMax, input.requestedKind)}${clamp(ctx, ctxMax)}${memor
       const aviso = `${instrucciones}\n\nCORREGÍ: estas citas no corresponden a nada leído: ${v.invalid.join(
         ", "
       )}. Usá sólo las fuentes y elementos listados.`;
-      md = await genDocument(input.modelFile, kind, title, aviso, consolidado, notationId);
+      md = await genDocument(motorDe(input), kind, title, aviso, consolidado, notationId);
       v = validateCitations(md, state);
       if (!v.ok) md = stripInvalidCitations(md, v.invalid);
     }

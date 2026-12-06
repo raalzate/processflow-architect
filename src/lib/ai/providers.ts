@@ -23,7 +23,7 @@ import { getSelectedLitertModelFile } from "@/lib/litert-models";
 import { estadoIaLocal, puedeUsarIaLocal } from "./local-capability";
 import { cliInstalado } from "@/lib/agent-cli/capability";
 import { dentroDelTope, gastoSesion, leerTope, mensajeTope, sumarGasto } from "@/lib/agent-cli/cost";
-import type { CliId } from "@/lib/agent-cli/types";
+import { CLI_INFO, type CliId } from "@/lib/agent-cli/types";
 import { harnessOf, loadAiSettings } from "./remote-settings";
 import { hostBridge } from "@/lib/host-bridge";
 
@@ -64,7 +64,7 @@ export async function runCli(prompt: string, system?: string, cli: CliId = cliAc
   // #462: tope de gasto por sesión. Se mira ANTES de llamar: una vez lanzada,
   // la llamada ya se cobra.
   const tope = leerTope(typeof localStorage === "undefined" ? undefined : localStorage);
-  if (!dentroDelTope(gastoSesion(), tope)) throw new Error(mensajeTope(gastoSesion(), tope as number));
+  if (!dentroDelTope(gastoSesion(), tope)) throw new Error(mensajeTope(gastoSesion(), tope as number, CLI_INFO[cli].label));
   const r = await a.agentCliGenerate({ cli, prompt, system });
   sumarGasto(r.costUsd); // también lo gastado en una llamada que falló
   if (!r.ok) throw new Error(r.error);

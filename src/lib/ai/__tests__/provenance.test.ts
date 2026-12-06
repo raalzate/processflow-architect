@@ -139,6 +139,26 @@ describe("describeAgentEngine — el chat del agente corre SIEMPRE en local (#35
     expect(d.detail).toMatch(/agente/i);
   });
 
+  // Feature 030 (#791): con el modo «Arnés», el analista razona en el CLI del usuario.
+  it("en modo CLI con el arnés disponible lo nombra, sea cual sea", () => {
+    for (const [cli, label] of [["claude", "Claude Code"], ["codex", "Codex"], ["agy", "Antigravity"]] as const) {
+      const d = describeAgentEngine({ mode: "cli", provider: "gemini", model: "x", cli } as any, {}, {
+        estadoLocal: "disponible",
+        cliDisponible: true,
+      });
+      expect(d).toMatchObject({ available: true, isLocal: false, label });
+      expect(d.detail).toContain(label);
+    }
+  });
+
+  it("en modo CLI sin el arnés instalado sigue en local", () => {
+    const d = describeAgentEngine({ mode: "cli", provider: "gemini", model: "x", cli: "codex" } as any, {}, {
+      estadoLocal: "disponible",
+      cliDisponible: false,
+    });
+    expect(d).toMatchObject({ isLocal: true, label: "IA local" });
+  });
+
   it("sin WebGPU no hay agente: lo dice en vez de prometerlo", () => {
     const d = describeAgentEngine(
       { mode: "local", provider: "gemini", model: "x" } as any,

@@ -12,6 +12,8 @@ import { useCallback, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { route, type AiTask } from "@/lib/ai/router";
 import { loadAiSettings, modelFor } from "@/lib/ai/remote-settings";
+import { cliActivo } from "@/lib/ai/providers";
+import { CLI_INFO } from "@/lib/agent-cli/types";
 
 export function useAi() {
   const { toast } = useToast();
@@ -32,7 +34,7 @@ export function useAi() {
           toast({
             title: "Motor de IA alterno",
             description: `Se usó ${
-              res.provider === "local" ? "la IA local" : res.provider === "cli" ? "Claude Code" : "la IA remota"
+              res.provider === "local" ? "la IA local" : res.provider === "cli" ? CLI_INFO[cliActivo()].label : "la IA remota"
             } como respaldo. ${res.reason}.`,
           });
         }

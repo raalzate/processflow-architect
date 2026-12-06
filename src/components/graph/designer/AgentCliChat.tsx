@@ -342,7 +342,7 @@ export function AgentCliChat(props: AgentCliChatProps) {
       if (!dentroDelTope(gastoSesion(), tope)) {
         setMessages((prev) => [
           ...prev,
-          { id: `tope-${Date.now()}`, role: "assistant", text: "", tools: [], error: mensajeTope(gastoSesion(), tope as number) },
+          { id: `tope-${Date.now()}`, role: "assistant", text: "", tools: [], error: mensajeTope(gastoSesion(), tope as number, CLI_INFO[engine].label) },
         ]);
         return;
       }
