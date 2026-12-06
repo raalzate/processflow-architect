@@ -1,5 +1,5 @@
 {
-  "$comment": "GENERADO por scripts/harness-project.mjs — no editar: la fuente es .claude/ (npm run harness:project).",
+  "description": "GENERADO por scripts/harness-project.mjs — no editar: la fuente es .claude/ (npm run harness:project).",
   "hooks": {
     "SessionStart": [
       {

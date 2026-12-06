@@ -50,7 +50,9 @@ export function proyectarHooks(settings, spec, id) {
       hooks: (g.hooks ?? []).map((h) => ({ ...h, command: `${h.command} --harness=${id}` })),
     }));
   }
-  return `${JSON.stringify({ $comment: AVISO, hooks }, null, 2)}\n`;
+  // `description` y no `$comment`: Codex valida las claves del archivo y, ante una
+  // desconocida, descarta el `hooks.json` ENTERO (verificado en vivo, codex-cli 0.171.0).
+  return `${JSON.stringify({ description: AVISO, hooks }, null, 2)}\n`;
 }
 
 const tomlMultilinea = (s) => `"""\n${s.replace(/\\/g, "\\\\").replace(/"""/g, '\\"\\"\\"').trimEnd()}\n"""`;

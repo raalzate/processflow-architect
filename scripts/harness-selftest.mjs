@@ -965,7 +965,13 @@ section("3c. arneses proyectados");
       bad(`${id}: ${spec.hooks.file}`, "no existe: corré `npm run harness:project`");
       continue;
     }
-    const proyectado = JSON.parse(fs.readFileSync(abs(spec.hooks.file), "utf8")).hooks ?? {};
+    const archivo = JSON.parse(fs.readFileSync(abs(spec.hooks.file), "utf8"));
+    // Codex descarta el archivo entero ante una clave que no conoce: los frenos quedarían
+    // instalados y mudos, sin que ningún otro chequeo lo note.
+    const ajenas = Object.keys(archivo).filter((k) => !["description", "hooks"].includes(k));
+    if (ajenas.length) bad(`${id}: ${spec.hooks.file} sólo trae claves que el arnés acepta`, `sobran: ${ajenas.join(", ")}`);
+    else ok(`${id}: ${spec.hooks.file} sólo trae claves que el arnés acepta`);
+    const proyectado = archivo.hooks ?? {};
     // Cada hook de la fuente, en un evento que el arnés soporta, tiene que estar del otro lado.
     let faltan = 0;
     for (const d of declared) {
