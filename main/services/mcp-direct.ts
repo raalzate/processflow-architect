@@ -81,7 +81,10 @@ async function conectarPorHttp(port: number, agent: string): Promise<Client | nu
 export async function createDirectServer(opts: DirectOptions): Promise<{ server: Server; close: () => Promise<void> }> {
   // -- Detrás, lado local: el registro de siempre sobre el workspace de la app.
   const localServer = new McpServer({ name: "processflow-architect", version: "0.1.0" });
+  // El cliente del lado local es este puente: el arnés real es el que se conectó adelante (feature 030).
+  let nombreDelCliente: () => string | undefined = () => undefined;
   registerProcessflowTools(localServer, {
+    clientName: () => nombreDelCliente(),
     workspace: opts.workspace,
     defaultDiagramId: opts.diagram,
     defaultProject: opts.project,
@@ -100,6 +103,7 @@ export async function createDirectServer(opts: DirectOptions): Promise<{ server:
     { name: "processflow-architect", version: "0.1.0" },
     { capabilities: { tools: { listChanged: true } }, instructions: instruccionesDelPuente(opts.port) }
   );
+  nombreDelCliente = () => server.getClientVersion()?.name;
   const agente = () => nombreDeAgente({ agente: server.getClientVersion()?.name });
   const conectar = opts.connectApp ?? ((agent: string) => conectarPorHttp(opts.port, agent));
 

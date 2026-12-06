@@ -460,6 +460,40 @@ describe("list_skills / install_skill", () => {
     expect(md.startsWith("---\nname: disenar-diagrama\n")).toBe(true);
   });
 
+  // Feature 030 (#791): cada arnés lee los skills de su propia carpeta.
+  it("instala en la carpeta del arnés pedido y dice cómo se invoca ahí", async () => {
+    const { textOf } = toolsFor();
+    const out = await textOf("install_skill", { skill: "disenar-diagrama", scope: "project", projectDir, harness: "codex" });
+    expect(out).toContain("Arnés: Codex");
+    expect(out).toContain("$disenar-diagrama");
+    const md = await fs.readFile(path.join(projectDir, ".agents", "skills", "disenar-diagrama", "SKILL.md"), "utf8");
+    expect(md.startsWith("---\nname: disenar-diagrama\n")).toBe(true);
+    await expect(fs.access(path.join(projectDir, ".claude", "skills", "disenar-diagrama"))).rejects.toThrow();
+
+    await textOf("install_skill", { skill: "disenar-diagrama", scope: "project", projectDir, harness: "opencode" });
+    await fs.access(path.join(projectDir, ".opencode", "skills", "disenar-diagrama", "SKILL.md"));
+  });
+
+  it("sin arnés lo deduce del cliente conectado; uno desconocido conserva la carpeta de Claude Code", async () => {
+    const codex = toolsFor({ clientName: () => "codex-mcp-client" });
+    expect(await codex.textOf("list_skills")).toContain(".agents/skills/disenar-diagrama/SKILL.md");
+    expect(await codex.textOf("list_skills")).toContain("Cómo se invoca en Codex: $disenar-diagrama");
+    await codex.textOf("install_skill", { skill: "disenar-diagrama", scope: "project", projectDir });
+    await fs.access(path.join(projectDir, ".agents", "skills", "disenar-diagrama", "SKILL.md"));
+
+    const otro = toolsFor({ clientName: () => "mi-cliente" });
+    expect(await otro.textOf("list_skills")).toContain(".claude/skills/disenar-diagrama/SKILL.md");
+  });
+
+  it("con alcance de usuario va a la carpeta global de ese arnés", async () => {
+    const home = path.join(projectDir, "home");
+    const { textOf } = toolsFor({ homeDir: home });
+    await textOf("install_skill", { skill: "disenar-diagrama", scope: "user", harness: "agy" });
+    await fs.access(path.join(home, ".gemini", "config", "skills", "disenar-diagrama", "SKILL.md"));
+    await textOf("install_skill", { skill: "disenar-diagrama", scope: "user", harness: "codex" });
+    await fs.access(path.join(home, ".agents", "skills", "disenar-diagrama", "SKILL.md"));
+  });
+
   it("en modo stdio el skill instalado declara lo que NO está disponible", async () => {
     const { textOf } = toolsFor();
     await textOf("install_skill", { skill: "disenar-diagrama", scope: "project", projectDir, overwrite: false, configure: true });

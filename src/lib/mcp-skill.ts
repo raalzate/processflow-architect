@@ -15,6 +15,8 @@
  * PURO: sin React, sin Electron, sin fs — sólo datos y funciones de texto.
  */
 
+import { carpetaDeSkills, type HarnessId } from "./harnesses";
+
 import type { NotationId } from "./notations";
 
 /** Un archivo del skill, con su ruta relativa a la carpeta del skill. */
@@ -1544,9 +1546,12 @@ export function getSkill(id: string): SkillDefinition | undefined {
   return listSkills().find((s) => s.id === id);
 }
 
-/** Ruta de instalación de un skill relativa al proyecto (o al HOME) del usuario. */
-export function skillInstallPath(id: string, file = "SKILL.md"): string {
-  return `.claude/skills/${id}/${file}`;
+/**
+ * Ruta de instalación de un skill relativa al proyecto del usuario, en la
+ * carpeta que lee su arnés (feature 030; sin arnés, la de Claude Code).
+ */
+export function skillInstallPath(id: string, file = "SKILL.md", harness: HarnessId = "claude"): string {
+  return `${carpetaDeSkills(harness, "project")}/${id}/${file}`;
 }
 
 /**

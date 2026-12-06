@@ -59,6 +59,9 @@ function buildMcpServer(focusScope: string | null = null, agent = "Agente"): Mcp
   registerProcessflowTools(server, {
     // #462: con `?focus=<id>` (el chat de la ficha) sólo se escribe ESA caja.
     focusScope,
+    // Sin estado: cada petición es un servidor nuevo y no hay `clientInfo`; el
+    // nombre sale de la cabecera del puente directo o del User-Agent (feature 030).
+    clientName: () => agent,
     workspace: appWorkspace(),
     // En la app empaquetada no hay línea de comandos: el default sale del
     // entorno, y lo normal es fijar el diagrama con `use_diagram`.
