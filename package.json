@@ -34,7 +34,7 @@
     "graph:check": "node scripts/graph-check.mjs",
     "graph:update": "graphify update",
     "graph:query": "graphify query",
-    "mcp:config": "node scripts/mcp-config.mjs",
+    "mcp:config": "tsx scripts/mcp-config.ts",
     "sdd:new": "node scripts/sdd-github.mjs new",
     "sdd:tasks": "node scripts/sdd-github.mjs tasks",
     "sdd:status": "node scripts/sdd-github.mjs status",

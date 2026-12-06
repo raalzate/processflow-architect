@@ -2,9 +2,12 @@
  * @fileOverview Preferencias del servidor MCP embebido (claves + config cliente).
  *
  * Puro: constantes de localStorage y generación del bloque de configuración
- * que el usuario pega en su cliente MCP (Claude Code / Codex). El estado real
- * del servidor vive en el proceso main (mcp-http.ts).
+ * que el usuario pega en su cliente MCP, en el formato de su arnés (el registro
+ * está en `harnesses.ts`). El estado real del servidor vive en el proceso main
+ * (mcp-http.ts).
  */
+
+import { mcpConfigBlock, type HarnessId, type McpConfigBlock, type McpServerSpec } from "./harnesses";
 
 /** localStorage: "1" si el usuario dejó el servidor activado (auto-arranque). */
 export const MCP_ENABLED_KEY = "mcp_server_enabled";
@@ -17,17 +20,20 @@ export function mcpUrl(port: number): string {
   return `http://127.0.0.1:${port}/mcp`;
 }
 
-/** Bloque .mcp.json listo para pegar en el cliente (transporte HTTP). */
+/** Nombre con el que el servidor queda registrado en el cliente del usuario. */
+export const MCP_CLIENT_NAME = "processflow-architect";
+
+/** El servidor de la app (HTTP): sólo conecta con la app abierta y el servidor activo. */
+export const appServerSpec = (port: number): McpServerSpec => ({ kind: "http", url: mcpUrl(port) });
+
+/** Bloque de conexión al servidor de la app, en el formato del arnés (feature 030). */
+export function clientConfigBlock(harness: HarnessId, port: number): McpConfigBlock {
+  return mcpConfigBlock(harness, MCP_CLIENT_NAME, appServerSpec(port));
+}
+
+/** Bloque .mcp.json listo para pegar en Claude Code (transporte HTTP). */
 export function clientConfigJson(port: number): string {
-  return JSON.stringify(
-    {
-      mcpServers: {
-        "processflow-architect": { type: "http", url: mcpUrl(port) },
-      },
-    },
-    null,
-    2
-  );
+  return clientConfigBlock("claude", port).text;
 }
 
 /** Con qué se lanza el servidor directo desde la app instalada (lo informa el main). */
@@ -41,30 +47,30 @@ export interface DirectLaunch {
 }
 
 /**
- * Bloque .mcp.json del servidor DIRECTO (feature 029): conecta por stdio aunque
- * la app esté cerrada, y si está abierta con el servidor activo le reenvía las
- * llamadas. El binario corre en modo Node: no abre ventana.
+ * El servidor DIRECTO (feature 029): conecta por stdio aunque la app esté
+ * cerrada, y si está abierta con el servidor activo le reenvía las llamadas. El
+ * binario corre en modo Node: no abre ventana.
  */
+export const directServerSpec = (launch: DirectLaunch, port: number): McpServerSpec => ({
+  kind: "stdio",
+  command: launch.execPath,
+  args: [launch.entry],
+  env: {
+    ELECTRON_RUN_AS_NODE: "1",
+    PROCESSFLOW_WORKSPACE: launch.workspace,
+    // El puerto sólo viaja si el usuario lo cambió: el de fábrica es el default del puente.
+    ...(port !== MCP_DEFAULT_PORT ? { PROCESSFLOW_MCP_PORT: String(port) } : {}),
+  },
+});
+
+/** Bloque de conexión directa en el formato del arnés (feature 030). */
+export function directClientConfigBlock(harness: HarnessId, launch: DirectLaunch, port: number): McpConfigBlock {
+  return mcpConfigBlock(harness, MCP_CLIENT_NAME, directServerSpec(launch, port));
+}
+
+/** Bloque .mcp.json del servidor directo para Claude Code. */
 export function directClientConfigJson(launch: DirectLaunch, port: number): string {
-  return JSON.stringify(
-    {
-      mcpServers: {
-        "processflow-architect": {
-          type: "stdio",
-          command: launch.execPath,
-          args: [launch.entry],
-          env: {
-            ELECTRON_RUN_AS_NODE: "1",
-            PROCESSFLOW_WORKSPACE: launch.workspace,
-            // El puerto sólo viaja si el usuario lo cambió: el de fábrica es el default del puente.
-            ...(port !== MCP_DEFAULT_PORT ? { PROCESSFLOW_MCP_PORT: String(port) } : {}),
-          },
-        },
-      },
-    },
-    null,
-    2
-  );
+  return directClientConfigBlock("claude", launch, port).text;
 }
 
 /** Lee la preferencia persistida (enabled + puerto validado). */

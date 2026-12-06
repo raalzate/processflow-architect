@@ -28,6 +28,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
+import { HarnessPicker, McpHarnessBlock, useHarnessElegido } from "@/components/settings/McpHarnessBlock";
+import { MCP_CLIENT_NAME, MCP_DEFAULT_PORT, appServerSpec } from "@/lib/mcp-settings";
 import {
   Card,
   CardContent,
@@ -56,15 +58,6 @@ const SECTIONS = [
 type SectionId = (typeof SECTIONS)[number]["id"];
 
 /** Bloque de código con botón de copiar (usa el portapapeles de Electron si existe). */
-const MCP_HTTP_JSON = `{
-  "mcpServers": {
-    "processflow-architect": {
-      "type": "http",
-      "url": "http://127.0.0.1:7331/mcp"
-    }
-  }
-}`;
-
 const MCP_STDIO_JSON = `{
   "mcpServers": {
     "processflow-architect": {
@@ -213,6 +206,7 @@ function SkillDownloadCard() {
 }
 
 export default function McpGuidePage() {
+  const [harness, setHarness] = useHarnessElegido();
   const [activeSection, setActiveSection] = useState<SectionId>("que-es");
   const scrollRef = useRef<HTMLElement | null>(null);
 
@@ -309,12 +303,13 @@ export default function McpGuidePage() {
                 </CardTitle>
                 <CardDescription>
                   Activa el servidor en <Link href="/settings" className="underline text-primary">Ajustes → Servidor MCP</Link> y
-                  añade este bloque en tu cliente (Claude Code / Codex). Los diagramas que el agente exporte
+                  añade el bloque de tu arnés (Claude Code, Codex, Antigravity u opencode). Los diagramas que el agente exporte
                   <b> llegan directo al lienzo</b>, sin importar archivos. Sólo escucha en tu equipo (127.0.0.1).
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                <CodeBlock code={MCP_HTTP_JSON} />
+                <HarnessPicker value={harness} onChange={setHarness} />
+                <McpHarnessBlock harness={harness} name={MCP_CLIENT_NAME} spec={appServerSpec(MCP_DEFAULT_PORT)} size="md" />
                 <p className="text-xs text-muted-foreground">
                   El puerto (7331 por defecto) se cambia en Ajustes. La app debe estar abierta con el
                   servidor activo para que el cliente conecte: si tu cliente arranca con la app cerrada, usá la
@@ -340,8 +335,9 @@ export default function McpGuidePage() {
                 <p className="text-sm">
                   El bloque con las rutas de tu instalación está en{" "}
                   <Link href="/settings" className="underline text-primary">Ajustes → Servidor MCP</Link>, bajo
-                  «Conexión directa». Con el repo clonado, <code>npm run mcp:config</code> lo imprime con rutas
-                  absolutas (sirve desde cualquier carpeta).
+                  «Conexión directa», en el formato de tu arnés. Con el repo clonado,{" "}
+                  <code>npm run mcp:config -- --codex</code> (o <code>--claude</code>, <code>--agy</code>,{" "}
+                  <code>--opencode</code>) lo imprime con rutas absolutas: sirve desde cualquier carpeta.
                 </p>
                 <p className="text-xs text-muted-foreground">
                   Con la app cerrada quedan las herramientas que no necesitan el lienzo (diseñar, validar,

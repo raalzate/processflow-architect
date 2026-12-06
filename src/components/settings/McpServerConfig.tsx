@@ -14,7 +14,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Plug, Power, PowerOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CodeBlock } from "@/components/ui/code-block";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -30,10 +29,12 @@ import {
   MCP_ENABLED_KEY,
   MCP_PORT_KEY,
   MCP_DEFAULT_PORT,
-  clientConfigJson,
-  directClientConfigJson,
+  MCP_CLIENT_NAME,
+  appServerSpec,
+  directServerSpec,
   type DirectLaunch,
 } from "@/lib/mcp-settings";
+import { HarnessPicker, McpHarnessBlock, useHarnessElegido } from "./McpHarnessBlock";
 import { hostBridge } from "@/lib/host-bridge";
 
 const api = hostBridge;
@@ -45,6 +46,7 @@ export function McpServerConfig() {
   const [port, setPort] = useState<number>(MCP_DEFAULT_PORT);
   const [busy, setBusy] = useState(false);
   const [direct, setDirect] = useState<DirectLaunch | null>(null);
+  const [harness, setHarness] = useHarnessElegido();
 
   // Estado inicial: puerto guardado + estado real del server (puede haber
   // quedado encendido por el auto-arranque del bridge).
@@ -110,7 +112,7 @@ export function McpServerConfig() {
           persist(true, s.port);
           toast({
             title: "Servidor MCP activo",
-            description: `Claude Code ya puede conectarse en ${s.url}`,
+            description: `Tu agente ya puede conectarse en ${s.url}`,
           });
         }
       }
@@ -183,10 +185,9 @@ export function McpServerConfig() {
         )}
 
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">
-            Configuración para el cliente (Claude Code · <code>.mcp.json</code>):
-          </Label>
-          <CodeBlock code={clientConfigJson(port)} size="sm" />
+          <Label className="text-xs text-muted-foreground">Configuración para tu cliente — elegí tu arnés:</Label>
+          <HarnessPicker value={harness} onChange={setHarness} />
+          <McpHarnessBlock harness={harness} name={MCP_CLIENT_NAME} spec={appServerSpec(port)} />
           <p className="text-xs text-muted-foreground">
             Sólo conecta con la app abierta y el servidor activo.
           </p>
@@ -197,7 +198,7 @@ export function McpServerConfig() {
             <Label className="text-xs text-muted-foreground">
               Conexión directa — <b>sin abrir la app</b> (stdio):
             </Label>
-            <CodeBlock code={directClientConfigJson(direct, port)} size="sm" />
+            <McpHarnessBlock harness={harness} name={MCP_CLIENT_NAME} spec={directServerSpec(direct, port)} />
             <p className="text-xs text-muted-foreground">
               El cliente lanza este servidor él mismo: conecta aunque la app esté cerrada y trabaja sobre el
               mismo workspace. Si la app está abierta con el servidor activo, le pasa las llamadas y las
