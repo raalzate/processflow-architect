@@ -31,6 +31,8 @@ import {
   MCP_PORT_KEY,
   MCP_DEFAULT_PORT,
   clientConfigJson,
+  directClientConfigJson,
+  type DirectLaunch,
 } from "@/lib/mcp-settings";
 import { hostBridge } from "@/lib/host-bridge";
 
@@ -42,6 +44,7 @@ export function McpServerConfig() {
   const [url, setUrl] = useState("");
   const [port, setPort] = useState<number>(MCP_DEFAULT_PORT);
   const [busy, setBusy] = useState(false);
+  const [direct, setDirect] = useState<DirectLaunch | null>(null);
 
   // Estado inicial: puerto guardado + estado real del server (puede haber
   // quedado encendido por el auto-arranque del bridge).
@@ -61,6 +64,12 @@ export function McpServerConfig() {
       })
       .catch(() => {
         /* web-only: sin Electron no hay server */
+      });
+    api()
+      ?.mcpDirectLaunch?.()
+      .then(setDirect)
+      .catch(() => {
+        /* host sin servidor directo */
       });
   }, []);
 
@@ -178,7 +187,25 @@ export function McpServerConfig() {
             Configuración para el cliente (Claude Code · <code>.mcp.json</code>):
           </Label>
           <CodeBlock code={clientConfigJson(port)} size="sm" />
+          <p className="text-xs text-muted-foreground">
+            Sólo conecta con la app abierta y el servidor activo.
+          </p>
         </div>
+
+        {direct && (
+          <div className="space-y-1.5">
+            <Label className="text-xs text-muted-foreground">
+              Conexión directa — <b>sin abrir la app</b> (stdio):
+            </Label>
+            <CodeBlock code={directClientConfigJson(direct, port)} size="sm" />
+            <p className="text-xs text-muted-foreground">
+              El cliente lanza este servidor él mismo: conecta aunque la app esté cerrada y trabaja sobre el
+              mismo workspace. Si la app está abierta con el servidor activo, le pasa las llamadas y las
+              ediciones se ven en el lienzo con el cursor del agente; si no, queda disponible todo lo que no
+              necesita el lienzo (diseñar, validar, revisar).
+            </p>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

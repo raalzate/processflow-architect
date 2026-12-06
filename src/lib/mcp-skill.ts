@@ -1576,6 +1576,9 @@ export function skillConfigBlock(config: SkillConfig): string {
       "list_views",
       "get_view",
       "get_view_image",
+      // Feature 029: ver la ventana y señalar con el cursor sólo existen con la app.
+      "get_screen",
+      "point_at",
     ].filter(
       (t) => !config.tools!.includes(t)
     );

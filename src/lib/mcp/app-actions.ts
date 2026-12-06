@@ -63,8 +63,32 @@ export interface CreateSubviewRequest {
   view?: string;
 }
 
+/**
+ * Mover el cursor del agente sin editar nada (feature 029): señalar un elemento,
+ * anunciar lo que viene o esconderse. No cambia el proyecto, así que no exige
+ * permiso de escritura.
+ */
+export interface PointAtRequest {
+  kind: "point-at";
+  element?: string;
+  note?: string;
+  view?: string;
+  hide?: boolean;
+}
+
+/**
+ * Señalar no edita, y por eso no pasa por la política de rama; pero nombrar los
+ * elementos de una vista SÍ es contenido. En una copia prestada sin permiso de
+ * exportar (#756) sólo se permite esconder el cursor: el error de un nombre que
+ * no existe listaría los que sí.
+ */
+export function puedeSenalar(request: PointAtRequest, sellado: boolean): boolean {
+  return !sellado || request.hide === true;
+}
+
 export type AppActionRequest =
   | CollaborationAppRequest
+  | PointAtRequest
   | { kind: "delete-view"; name: string }
   | { kind: "rename-view"; name: string; newName: string }
   | CreateSubviewRequest
@@ -80,7 +104,7 @@ export const esAccionDeProyecto = (r: AppActionRequest): r is ProjectActionReque
 
 /** true → la petición edita el grafo de una vista (y no la vista como pestaña ni un proyecto). */
 export const esEdicionDeVista = (r: AppActionRequest): r is ViewEditRequest =>
-  r.kind !== "collaboration" && r.kind !== "delete-view" && r.kind !== "rename-view" && r.kind !== "create-subview" && !esAccionDeProyecto(r);
+  r.kind !== "collaboration" && r.kind !== "point-at" && r.kind !== "delete-view" && r.kind !== "rename-view" && r.kind !== "create-subview" && !esAccionDeProyecto(r);
 
 export type AppActionResult = { ok: true; message: string; data?: unknown } | { ok: false; error: string };
 

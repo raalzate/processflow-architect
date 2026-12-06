@@ -30,6 +30,43 @@ export function clientConfigJson(port: number): string {
   );
 }
 
+/** Con qué se lanza el servidor directo desde la app instalada (lo informa el main). */
+export interface DirectLaunch {
+  /** El binario de la app. */
+  execPath: string;
+  /** `build/main/mcp-stdio.js` dentro de los recursos de la app. */
+  entry: string;
+  /** `userData/mcp-workspace`: el mismo workspace que usa la app abierta. */
+  workspace: string;
+}
+
+/**
+ * Bloque .mcp.json del servidor DIRECTO (feature 029): conecta por stdio aunque
+ * la app esté cerrada, y si está abierta con el servidor activo le reenvía las
+ * llamadas. El binario corre en modo Node: no abre ventana.
+ */
+export function directClientConfigJson(launch: DirectLaunch, port: number): string {
+  return JSON.stringify(
+    {
+      mcpServers: {
+        "processflow-architect": {
+          type: "stdio",
+          command: launch.execPath,
+          args: [launch.entry],
+          env: {
+            ELECTRON_RUN_AS_NODE: "1",
+            PROCESSFLOW_WORKSPACE: launch.workspace,
+            // El puerto sólo viaja si el usuario lo cambió: el de fábrica es el default del puente.
+            ...(port !== MCP_DEFAULT_PORT ? { PROCESSFLOW_MCP_PORT: String(port) } : {}),
+          },
+        },
+      },
+    },
+    null,
+    2
+  );
+}
+
 /** Lee la preferencia persistida (enabled + puerto validado). */
 export function readMcpPrefs(storage: Pick<Storage, "getItem">): {
   enabled: boolean;

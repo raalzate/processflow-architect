@@ -72,6 +72,8 @@ export interface AppState {
   catalog?: { name: string; org: string | null }[];
   /** ISO del momento en que el renderer publicó el estado. */
   updatedAt: string;
+  /** El proyecto activo es una copia prestada sin permiso de exportar (#756): su contenido no sale, tampoco como imagen. */
+  sealed?: boolean;
 }
 
 /**
@@ -126,6 +128,7 @@ export function describeAppState(input: {
   const visibles =
     org === undefined ? savedFiles : savedFiles.filter((f) => (f.orgId ?? null) === org);
   return {
+    ...(input.sealed ? { sealed: true } : {}),
     ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
     ...(input.collaboration ? { collaboration: input.collaboration } : {}),
     projectName: graph?.nombre_proyecto ?? null,

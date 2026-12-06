@@ -3,7 +3,7 @@
  * para que el skill razone sobre el layout real y reacomode mejor las líneas.
  */
 import { describe, it, expect } from "vitest";
-import { imagenDeDataUrl, textoDeCaptura } from "../view-image";
+import { imagenDeDataUrl, tamanoDePantalla, textoDeCaptura, textoDePantalla } from "../view-image";
 
 describe("imagenDeDataUrl", () => {
   it("separa el tipo y el base64 de una data URL PNG", () => {
@@ -30,5 +30,20 @@ describe("textoDeCaptura", () => {
     const t = textoDeCaptura("Contenedores");
     expect(t).toContain('"Contenedores"');
     expect(t).toMatch(/relayout_diagram|update_edge/);
+  });
+});
+
+describe("pantalla completa (get_screen)", () => {
+  it("reduce una captura retina conservando la proporción y nunca agranda", () => {
+    expect(tamanoDePantalla(3200, 2000)).toEqual({ width: 1600, height: 1000 });
+    expect(tamanoDePantalla(1280, 800)).toEqual({ width: 1280, height: 800 });
+    expect(tamanoDePantalla(0, 0)).toEqual({ width: 0, height: 0 });
+  });
+  it("el texto dice el tamaño, trae el estado y separa pantalla de diagrama", () => {
+    const t = textoDePantalla(1600, 1000, "Proyecto activo: Pedidos");
+    expect(t).toContain("1600×1000");
+    expect(t).toContain("Proyecto activo: Pedidos");
+    expect(t).toContain("get_view_image");
+    expect(textoDePantalla(10, 10, null)).toContain("get_app_state");
   });
 });

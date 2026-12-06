@@ -8,6 +8,12 @@ export interface PresenceInput {
   moving?: { id: string; x: number; y: number; width: number; height: number }[];
   connecting?: { sourceId: string; x: number; y: number; anchor?: { x: number; y: number }; id?: string };
   sessionId?: string;
+  /** La sesión es de un agente que edita por MCP, no de la persona (feature 029). */
+  agent?: boolean;
+  /** Qué está haciendo el agente; va en la etiqueta del cursor. */
+  note?: string;
+  /** Caja a la que se ancla el cursor: quien no la conoce usa `pointer`. */
+  anchorId?: string;
 }
 export interface Presence extends PresenceInput {
   id: string;
@@ -16,7 +22,7 @@ export interface Presence extends PresenceInput {
 }
 /** Los latidos renuevan la ubicación pero no son una medición de carga de edición. */
 export function presenceIsActivity(previous: Presence | undefined, next: Presence): boolean {
-  const activity = (p: Presence) => [p.branchId ?? "shared", p.viewId, p.pointer, p.selectedIds, p.moving ?? [], p.connecting];
+  const activity = (p: Presence) => [p.branchId ?? "shared", p.viewId, p.pointer, p.selectedIds, p.moving ?? [], p.connecting, p.note, p.anchorId];
   return !previous || JSON.stringify(activity(previous)) !== JSON.stringify(activity(next));
 }
 const COLORS = ["#be123c", "#1d4ed8", "#15803d", "#7e22ce", "#9a3412", "#0e7490", "#a21caf", "#4338ca"];
@@ -80,6 +86,11 @@ export function sanitizePresence(raw: unknown, id: string, now: number): Presenc
     ...(typeof input.sessionId === "string" && /^[a-zA-Z0-9-]{1,64}$/.test(input.sessionId)
       ? { sessionId: input.sessionId }
       : {}),
+    ...(input.agent === true ? { agent: true } : {}),
+    ...(typeof input.note === "string" && input.note.trim()
+      ? { note: input.note.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) }
+      : {}),
+    ...(typeof input.anchorId === "string" && input.anchorId.length <= 200 ? { anchorId: input.anchorId } : {}),
   };
 }
 export function livePresence(peers: Presence[], now: number): Presence[] {

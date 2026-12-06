@@ -164,6 +164,15 @@ export function registerIpcHandlers() {
   ipcMain.handle('mcp-server-start', async (_e, port?: number) => startMcpHttp(port));
   ipcMain.handle('mcp-server-stop', async () => stopMcpHttp());
   ipcMain.handle('mcp-server-status', async () => mcpHttpStatus());
+  // Feature 029: con qué lanzar el servidor DIRECTO (sin abrir la app). Las rutas
+  // sólo las conoce el main; Ajustes arma con ellas el bloque para copiar.
+  // En AppImage el binario y los recursos viven en un montaje temporal que cambia
+  // en cada arranque y desaparece al cerrar: ese bloque no serviría con la app cerrada.
+  ipcMain.handle('mcp-direct-launch', async () => process.env.APPIMAGE ? null : ({
+    execPath: process.execPath,
+    entry: path.join(__dirname, 'mcp-stdio.js'),
+    workspace: path.join(app.getPath('userData'), 'mcp-workspace'),
+  }));
   // Organizaciones del workspace del MCP: el header las necesita para marcar con
   // «·MCP» la que ve el agente. Sin esa marca, la divergencia entre lo que filtra
   // el humano y lo que escribe el agente es invisible.

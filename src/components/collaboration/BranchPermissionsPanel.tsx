@@ -78,7 +78,7 @@ export function BranchPermissionsPanel({
             ?.filter(m => !m.revoked)
             .map((m, i) => (
               <SelectItem key={m.id} value={m.id}>
-                {m.name ?? peers.find(p => p.id.startsWith(m.id))?.name ?? `Participante ${i + 1}`} (
+                {m.name ?? peers.find(p => !p.agent && p.id.startsWith(m.id))?.name ?? `Participante ${i + 1}`} (
                 {m.role === "viewer" ? "Lectura" : "Edición"})
               </SelectItem>
             ))}
@@ -181,7 +181,7 @@ export function BranchPermissionsPanel({
                       });
                     }}
                   />
-                  {m.name ?? peers.find(p => p.id.startsWith(m.id))?.name ?? `Participante ${i + 1}`}
+                  {m.name ?? peers.find(p => !p.agent && p.id.startsWith(m.id))?.name ?? `Participante ${i + 1}`}
                 </label>
               ))}
           </>

@@ -6,6 +6,7 @@ import {
   describeAccion,
   esAccionDeProyecto,
   esEdicionDeVista,
+  puedeSenalar,
   resolverSubvista,
 } from "../app-actions";
 
@@ -179,5 +180,18 @@ describe("subprocesos por MCP (#638)", () => {
     const r = { kind: "create-subview", element: "X" } as const;
     expect(esEdicionDeVista(r)).toBe(false);
     expect(esAccionDeProyecto(r)).toBe(false);
+  });
+});
+
+// Feature 029 (#780): el cursor del agente.
+describe("point-at", () => {
+  it("no es una edición de vista: no pasa por applyViewEdit", () => {
+    expect(esEdicionDeVista({ kind: "point-at", element: "Pago" })).toBe(false);
+  });
+  it("en una copia prestada sellada sólo deja esconder el cursor (#756)", () => {
+    expect(puedeSenalar({ kind: "point-at", element: "Pago" }, false)).toBe(true);
+    expect(puedeSenalar({ kind: "point-at", element: "Pago" }, true)).toBe(false);
+    expect(puedeSenalar({ kind: "point-at", note: "hola" }, true)).toBe(false);
+    expect(puedeSenalar({ kind: "point-at", hide: true }, true)).toBe(true);
   });
 });

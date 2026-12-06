@@ -234,6 +234,32 @@ async function run() {
       false,
     );
     console.log("PASS: separate window/view presence and draft arrows stay ephemeral");
+    // Feature 029 (#780): el agente que edita por MCP es OTRA sesión de quien lo
+    // hospeda. La otra máquina lo ve con su nota y su ancla, y Ana sigue siendo Ana.
+    await eventually(async () => {
+      await host.publish("host-project", {
+        name: "claude-code",
+        sessionId: "agent-first-window",
+        agent: true,
+        note: "agregó «Pago»",
+        anchorId: "a",
+        viewId: "design",
+        pointer: { x: 90, y: 40 },
+        selectedIds: ["a"],
+      });
+      return guest.presence.some(
+        p => p.sessionId === "agent-first-window" && p.agent === true && p.note === "agregó «Pago»" && p.anchorId === "a",
+      );
+    }, "agent cursor reaches the other machine");
+    const agente = guest.presence.find(p => p.sessionId === "agent-first-window")!;
+    const humana = guest.presence.find(p => p.sessionId === "first-window")!;
+    assert.equal(agente.name, "claude-code");
+    assert.equal(humana.name, "Ana");
+    assert.notEqual(agente.id, humana.id);
+    const anfitriona = ok(await host.command({ type: "open", fileId: "host-project", initial })).status!;
+    assert.equal(JSON.stringify(anfitriona.participants).includes("claude-code"), false);
+    assert.equal(JSON.stringify(anfitriona.participants).includes("Ana"), true);
+    console.log("PASS: the MCP agent's cursor travels as its own session and does not rename its host");
     const readInvite = ok(
       await host.command({ type: "invite", fileId: "host-project", role: "viewer" }),
     ).invitation!;

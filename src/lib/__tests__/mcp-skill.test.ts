@@ -101,6 +101,9 @@ describe("configuración inyectada", () => {
         "list_views",
         "get_view",
         "get_view_image",
+        // Feature 029: el servidor de la app también ofrece la pantalla y el cursor.
+        "get_screen",
+        "point_at",
       ],
       defaultNotation: "ddd",
       maxNodes: 40,

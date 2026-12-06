@@ -53,6 +53,12 @@ const DEFAULT_PROJECT = argumento("project") || process.env.PROCESSFLOW_PROJECT 
 const DEFAULT_ORG = argumento("org") || process.env.PROCESSFLOW_ORG || undefined;
 
 async function main() {
+  // `--direct` (feature 029): conectar desde cualquier carpeta, con o sin la app.
+  // Usa el workspace de la app y, si está abierta, le reenvía las llamadas.
+  if (process.argv.includes("--direct")) {
+    const { runDirectStdio } = await import("../main/services/mcp-direct");
+    return runDirectStdio();
+  }
   const server = new McpServer({ name: "processflow-architect", version: "0.1.0" });
   registerProcessflowTools(server, {
     workspace: WORKSPACE,

@@ -14,7 +14,8 @@ import { useViews } from "./ViewsContext";
 import { useAgent } from "./AgentContext";
 import { useReference } from "./ReferenceContext";
 import { Projection } from "@/lib/collaboration/projection";
-import type { Presence, PresenceInput } from "@/lib/collaboration/presence";
+import { presenceColor, type Presence, type PresenceInput } from "@/lib/collaboration/presence";
+import { AGENT_TTL_MS, agentSessionId, type AgentTarget } from "@/lib/mcp/agent-presence";
 import { hostBridge } from "@/lib/host-bridge";
 import { emptyGraphData } from "@/components/graph/designer/serialize";
 import type {
@@ -71,6 +72,11 @@ interface CollaborationContextValue {
   displayName: string;
   setDisplayName: (name: string) => void;
   publishPresence: (presence: Omit<PresenceInput, "name">) => void;
+  /**
+   * Muestra el cursor del agente que edita por MCP (feature 029), con o sin sala;
+   * `null` lo oculta. Sin puntero ni ancla conserva el lugar anterior en esa vista.
+   */
+  announceAgent: (name: string, viewId: string, target: AgentTarget | null) => void;
   error?: string;
   create: (options: RoomOptions) => Promise<void>;
   join: (invitation: string) => Promise<void>;
@@ -105,6 +111,10 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
     [peers, setPeers] = useState<Presence[]>([]);
   const [displayName, setDisplayNameState] = useState("Participante");
   const [sessionId] = useState(() => crypto.randomUUID());
+  // El agente es otra sesión de esta persona: la sala lo reparte como un cursor más.
+  const [agentSession] = useState(() => agentSessionId(sessionId));
+  const [agents, setAgents] = useState<Presence[]>([]);
+  const agentLive = useRef<{ shown: AgentTarget & { viewId: string }; leave: () => void; stop: () => void } | undefined>(undefined);
   const { toast } = useToast();
   const [sealedFileIds, setSealedFileIds] = useState<string[]>([]);
   const refreshSealed = useCallback(() => {
@@ -330,7 +340,7 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
           event.fileId !== current.current.graph.currentFileId
         )
           return;
-        if (event.presence) setPeers(event.presence.filter(peer => peer.sessionId !== sessionId));
+        if (event.presence) setPeers(event.presence.filter(peer => peer.sessionId !== sessionId && peer.sessionId !== agentSession));
         if (event.status) setStatus(event.status);
         if (event.error) setError(event.error);
         const snapshot = selectedResult(event);
@@ -462,6 +472,44 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
     },
     [graph.currentFileId, sessionId],
   );
+  const announceAgent = useCallback(
+    (name: string, viewId: string, target: AgentTarget | null) => {
+      agentLive.current?.stop();
+      const fileId = graph.currentFileId,
+        active = current.current;
+      const shared = fileId && active.status && !active.previewCommitId ? fileId : undefined;
+      const base = { name, viewId, sessionId: agentSession, agent: true, branchId: active.branchId };
+      const before = agentLive.current?.shown;
+      const leave = () => {
+        clearTimeout(expiry);
+        clearInterval(beat);
+        agentLive.current = undefined;
+        setAgents([]);
+        if (shared) hostBridge()?.collaborationPresence?.(shared, { ...base, pointer: null, selectedIds: [], leaving: true });
+      };
+      // `stop` corta los relojes sin despedirse: lo usa el anuncio siguiente, que reemplaza a éste.
+      let expiry: ReturnType<typeof setTimeout> | undefined, beat: ReturnType<typeof setInterval> | undefined;
+      if (!target) return leave();
+      // Una nota sin objetivo no borra dónde estaba el cursor. Se calcula ACÁ, no
+      // dentro del updater de estado: lo que se dibuja y lo que viaja a la sala es lo mismo.
+      const shown =
+        !target.pointer && !target.anchorId && before?.viewId === viewId
+          ? { ...target, pointer: before.pointer, anchorId: before.anchorId, selectedIds: before.selectedIds }
+          : target;
+      const id = `agent:${agentSession}`;
+      setAgents([{ ...base, ...shown, id, color: presenceColor(id), seenAt: Date.now() }]);
+      const publish = () => { if (shared) hostBridge()?.collaborationPresence?.(shared, { ...base, ...shown }); };
+      publish();
+      // La sala olvida una sesión que no late (8 s): el agente late como una persona
+      // para que los demás lo vean lo mismo que quien lo hospeda.
+      beat = setInterval(publish, 2500);
+      expiry = setTimeout(leave, AGENT_TTL_MS);
+      agentLive.current = { shown: { ...shown, viewId }, leave, stop: () => { clearTimeout(expiry); clearInterval(beat); } };
+    },
+    [graph.currentFileId, agentSession],
+  );
+  // El cursor del agente es de un proyecto: al cambiar de proyecto se despide de la sala anterior.
+  useEffect(() => () => agentLive.current?.leave(), [graph.currentFileId]);
   useEffect(() => {
     const depart = () => {
       const previous = lastPublishedPresence.current;
@@ -528,7 +576,7 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
     busy,
     pending,
     error,
-    peers: previewCommitId ? [] : peers.filter(p => (p.branchId ?? "shared") === branchId),
+    peers: previewCommitId ? [] : [...peers.filter(p => (p.branchId ?? "shared") === branchId), ...agents],
     displayName,
     setDisplayName: name => {
       setDisplayNameState(name);
@@ -539,6 +587,7 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
       }
     },
     publishPresence,
+    announceAgent,
     create: async options => {
       const p = current.current.project,
         id = current.current.graph.currentFileId;

@@ -25,7 +25,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { registerProcessflowTools } from "./mcp-tools";
 import { getAppState } from "./mcp-app-state";
 import { readFromApp } from "./mcp-app-read";
-import { captureFromApp } from "./mcp-app-capture";
+import { captureFromApp, captureScreenFromApp } from "./mcp-app-capture";
 import { actOnApp } from "./mcp-app-action";
 import { mcpAppWindow } from "./mcp-app-window";
 import { deliverMcpDiagram } from "./mcp-app-delivery";
@@ -39,6 +39,7 @@ import {
 } from "../../src/lib/mcp/orgs";
 import { hostPermitido } from "../../src/lib/mcp/host-guard";
 import { alcanceDeUrl } from "../../src/lib/mcp/focus-scope";
+import { nombreDeAgente } from "../../src/lib/mcp/agent-presence";
 import { promises as fsp } from "node:fs";
 
 export const MCP_DEFAULT_PORT = 7331;
@@ -52,7 +53,7 @@ function appWorkspace(): string {
 }
 
 /** Construye un servidor MCP con las herramientas registradas (uno por petición). */
-function buildMcpServer(focusScope: string | null = null): McpServer {
+function buildMcpServer(focusScope: string | null = null, agent = "Agente"): McpServer {
   const windowId = mcpAppWindow()?.webContents.id;
   const server = new McpServer({ name: "processflow-architect", version: "0.1.0" });
   registerProcessflowTools(server, {
@@ -70,12 +71,24 @@ function buildMcpServer(focusScope: string | null = null): McpServer {
     getAppState: () => getAppState(windowId),
     readApp: request => readFromApp(request, windowId),
     captureApp: () => captureFromApp(windowId),
-    actOnApp: (request, options) => actOnApp(request, { ...options, windowId }),
+    captureScreen: () => captureScreenFromApp(windowId),
+    // El nombre viaja con cada acción: es el del cursor que el humano ve en el lienzo (029).
+    actOnApp: (request, options) => actOnApp(request, { ...options, windowId, agent }),
     // El skill que instale el agente debe describir ESTE transporte, no el del repo.
     transport: "http",
     serverUrl: () => `http://127.0.0.1:${currentPort}/mcp`,
   });
   return server;
+}
+
+/** La cabecera del agente viaja codificada (sólo Latin-1 cabe en HTTP); una mal formada se usa tal cual. */
+function decodificar(valor: string | undefined): string | undefined {
+  if (!valor) return valor;
+  try {
+    return decodeURIComponent(valor);
+  } catch {
+    return valor;
+  }
 }
 
 /** Lee y parsea el body JSON de la petición (undefined si falta o es inválido). */
@@ -125,7 +138,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
   // Un servidor+transporte NUEVO por petición (stateless): sin estado en memoria
   // compartido entre clientes; el estado persistente vive en disco.
-  const server = buildMcpServer(alcanceDeUrl(url));
+  const cabecera = req.headers["x-processflow-agent"];
+  const server = buildMcpServer(
+    alcanceDeUrl(url),
+    nombreDeAgente({ agente: decodificar(Array.isArray(cabecera) ? cabecera[0] : cabecera), userAgent: req.headers["user-agent"] })
+  );
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
     transport.close();

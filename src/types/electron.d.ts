@@ -94,6 +94,8 @@ export interface ElectronAPI {
   mcpServerStart: (port?: number) => Promise<McpServerStatus & { error?: string }>;
   mcpServerStop: () => Promise<McpServerStatus>;
   mcpServerStatus: () => Promise<McpServerStatus>;
+  /** Rutas para lanzar el servidor MCP directo, sin abrir la app (feature 029). */
+  mcpDirectLaunch: () => Promise<import("@/lib/mcp-settings").DirectLaunch | null>;
   /** Organizaciones del workspace del MCP y cuál ve el agente (para el chip del header). */
   /** Abre el menú de la app (Windows/Linux, donde el marco con el menú está oculto). */
   windowMenuPopup?: (x?: number, y?: number) => void;
@@ -144,7 +146,7 @@ export interface ElectronAPI {
    * contesta si ocurrió (`src/lib/mcp/app-actions.ts`).
    */
   onMcpAppAction: (
-    handler: (payload: { id: number; request: AppActionRequest; expectedContext?: { projectId?: string | null; branchId?: string } }) => void
+    handler: (payload: { id: number; request: AppActionRequest; agent?: string; expectedContext?: { projectId?: string | null; branchId?: string } }) => void
   ) => () => void;
   mcpAppActionReply: (id: number, result: AppActionResult) => void;
 
