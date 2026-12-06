@@ -8,6 +8,15 @@
  *  - la entrada llega como JSON por stdin;
  *  - exit 0 = seguir (stdout de UserPromptSubmit/SessionStart entra al contexto);
  *  - exit 2 = bloquear, y stderr es lo que lee el agente.
+ *
+ * Otros arneses (feature 030, #791). Los mismos hooks corren en Codex: su
+ * `hooks.json` (generado por `scripts/harness-project.mjs`) los llama con
+ * `--harness=codex`. Lo que cambia, verificado en vivo con codex-cli 0.171.0:
+ *  - una edición llega como `apply_patch`, con el parche en texto y varias
+ *    rutas posibles (`targetPaths`, `proposedContent`);
+ *  - el contexto no entra por stdout plano sino como JSON
+ *    `hookSpecificOutput.additionalContext` (`allow`).
+ * El bloqueo (exit 2 + stderr) y los nombres de campo son los mismos.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -25,7 +34,9 @@ export async function readInput() {
   const raw = Buffer.concat(chunks).toString("utf8").trim();
   if (!raw) return {};
   try {
-    return JSON.parse(raw);
+    const input = JSON.parse(raw);
+    eventoActual = typeof input?.hook_event_name === "string" ? input.hook_event_name : "";
+    return input;
   } catch {
     return {};
   }
@@ -40,6 +51,13 @@ export function loadConfig() {
   }
 }
 
+/** Arnés que invoca este hook: `--harness=<id>` en el comando; sin él, Claude Code. */
+export const HARNESS = process.argv.find((a) => a.startsWith("--harness="))?.slice("--harness=".length) || "claude";
+
+/** Eventos cuyo stdout es contexto para el modelo. */
+const EVENTOS_CON_CONTEXTO = new Set(["SessionStart", "UserPromptSubmit"]);
+let eventoActual = "";
+
 /** Bloquea la herramienta/el cierre. El mensaje es lo único que el agente ve. */
 export function deny(message) {
   process.stderr.write(`${message}\n`);
@@ -48,20 +66,61 @@ export function deny(message) {
 
 /** Deja pasar. */
 export function allow(message) {
-  if (message) process.stdout.write(`${message}\n`);
+  if (message) process.stdout.write(`${contexto(message, HARNESS, eventoActual)}\n`);
   process.exit(0);
+}
+
+/** Cómo se le entrega contexto a cada arnés. Codex ignora el stdout plano. */
+export function contexto(message, harness = HARNESS, evento = eventoActual) {
+  if (harness !== "codex" || !EVENTOS_CON_CONTEXTO.has(evento)) return message;
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: evento, additionalContext: message } });
+}
+
+const relativa = (raw, cwd) => {
+  const abs = path.isAbsolute(raw) ? raw : path.join(cwd ?? REPO_ROOT, raw);
+  return path.relative(REPO_ROOT, abs).split(path.sep).join("/");
+};
+
+/** Texto del parche de un `apply_patch` (Codex), o "" si la herramienta es otra. */
+function parche(input) {
+  if (input?.tool_name !== "apply_patch") return "";
+  const ti = input?.tool_input ?? {};
+  return [ti.command, ti.input, ti.patch].find((x) => typeof x === "string") ?? "";
+}
+
+/**
+ * TODAS las rutas que la herramienta va a tocar, relativas al repo. Write/Edit
+ * tocan una; un `apply_patch` puede traer varias (`*** Add|Update|Delete File:`
+ * y `*** Move to:`), y cada una pasa por los mismos guardas.
+ */
+export function targetPaths(input) {
+  const p = parche(input);
+  if (p) {
+    const rutas = [...p.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map((m) => m[1].trim());
+    return [...new Set(rutas.filter(Boolean).map((r) => relativa(r, input?.cwd)))];
+  }
+  const una = targetPath(input);
+  return una ? [una] : [];
 }
 
 /** Ruta del archivo que la herramienta va a tocar, relativa al repo y con `/`. */
 export function targetPath(input) {
   const raw = input?.tool_input?.file_path ?? input?.tool_input?.notebook_path ?? "";
   if (!raw) return "";
-  const abs = path.isAbsolute(raw) ? raw : path.join(input?.cwd ?? REPO_ROOT, raw);
-  return path.relative(REPO_ROOT, abs).split(path.sep).join("/");
+  return relativa(raw, input?.cwd);
 }
 
 /** Contenido que la herramienta quiere escribir (Write, Edit o MultiEdit). */
 export function proposedContent(input) {
+  const p = parche(input);
+  // De un parche, lo propuesto son las líneas que AGREGA (sin el «+» del diff).
+  if (p) {
+    return p
+      .split("\n")
+      .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
+      .map((l) => l.slice(1))
+      .join("\n");
+  }
   const ti = input?.tool_input ?? {};
   if (typeof ti.content === "string") return ti.content;
   if (typeof ti.new_string === "string") return ti.new_string;

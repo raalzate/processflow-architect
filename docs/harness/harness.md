@@ -104,6 +104,39 @@ commits a una rama) y `.githooks/post-commit` (reindexa con `graphify update`), 
 `npm run hooks:install` —
 `core.hooksPath` debe valer `.githooks`; `.git/hooks/` sólo tiene `.sample` a propósito.
 
+## Otros arneses
+
+El repo se desarrolla con Claude Code, Codex o Antigravity. La fuente del arnés es **una**
+(`.claude/`); lo que leen los otros se **genera** con `npm run harness:project`
+(`scripts/harness-project.mjs`) según `.claude/harness.config.json` → `harnesses`. La señal
+«arneses proyectados» del gate (`--check`) falla si lo generado no coincide con la fuente:
+nadie edita a mano `.codex/` ni `.agents/skills/{gate,harness-audit,lesson}`.
+
+| Mecanismo | Claude Code | Codex | Antigravity / opencode |
+|---|---|---|---|
+| Guía del repo | `CLAUDE.md` (+ `@import`) | `AGENTS.md` → `CLAUDE.md`, `CONSTITUTION.md` | `AGENTS.md` → ídem |
+| Hooks del ciclo (frenos al editar, bash-guard, ruteo SDD, gate al cerrar) | `.claude/settings.json` | `.codex/hooks.json` (mismos scripts con `--harness=codex`) | **no** — ver abajo |
+| Subagentes | `.claude/agents/*.md` | `.codex/agents/*.toml` | no se proyectan |
+| Comandos | `.claude/commands/*.md` | skills en `.agents/skills/` | skills en `.agents/skills/` (Antigravity) |
+| Hooks de git, `npm run gate`, CI | sí | sí | sí |
+
+Los hooks son los mismos archivos de `.claude/hooks/`: reciben `--harness=<id>` y `harness.mjs`
+adapta la forma. En Codex toda edición llega como `apply_patch` con el parche en texto (las rutas
+salen de las líneas `*** Add File|Update File|Delete File|Move to:`) y el contexto de
+`SessionStart`/`UserPromptSubmit` se devuelve como JSON `additionalContext`, porque Codex ignora
+el stdout plano. La sección 3b del self-test ejercita esa entrada; la 3c, que lo proyectado trae
+cada hook de la fuente.
+
+Límites declarados:
+
+- **Codex carga los hooks de proyecto sólo si el proyecto está marcado como confiable.** En un
+  checkout nuevo hay que aceptarlo una vez; hasta entonces los frenos no corren y quedan los
+  hooks de git y el gate.
+- **Antigravity no tiene hooks proyectados.** En agy 1.4.10 los hooks de workspace no dispararon
+  en modo `-p` (2 intentos, 2026-12-06). Ahí las reglas llegan por `AGENTS.md`, los hooks de git
+  y el gate: el freno existe, pero al commitear y no al editar.
+- **opencode** lee `AGENTS.md`; no se le proyectan hooks ni subagentes.
+
 ## El índice del repo (graphify)
 
 *Consultar antes de leer*: la regla de `buenas-practicas.md` §1 acá tiene mecanismo.

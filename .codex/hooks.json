@@ -1,0 +1,82 @@
+{
+  "$comment": "GENERADO por scripts/harness-project.mjs — no editar: la fuente es .claude/ (npm run harness:project).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/session-start.mjs --harness=codex"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/ask-first.mjs --harness=codex"
+          },
+          {
+            "type": "command",
+            "command": "node .claude/hooks/sdd-router.mjs --harness=codex"
+          },
+          {
+            "type": "command",
+            "command": "node .claude/hooks/graph-first.mjs --harness=codex"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/action-guard.mjs --harness=codex"
+          },
+          {
+            "type": "command",
+            "command": "node .claude/hooks/protected-paths.mjs --harness=codex"
+          },
+          {
+            "type": "command",
+            "command": "node .claude/hooks/reuse-guard.mjs --harness=codex"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/bash-guard.mjs --harness=codex"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/post-edit-check.mjs --harness=codex"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/gate-stop.mjs --harness=codex"
+          }
+        ]
+      }
+    ]
+  }
+}
