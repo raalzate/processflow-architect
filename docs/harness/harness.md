@@ -129,9 +129,16 @@ cada hook de la fuente.
 
 Límites declarados:
 
-- **Codex carga los hooks de proyecto sólo si el proyecto está marcado como confiable.** En un
-  checkout nuevo hay que aceptarlo una vez; hasta entonces los frenos no corren y quedan los
-  hooks de git y el gate.
+- **Codex carga los hooks de proyecto sólo si el proyecto está marcado como confiable**
+  (`codex --trust`, o `[projects."<ruta>"] trust_level = "trusted"` en `~/.codex/config.toml`)
+  y pide revisar los hooks la primera vez. Hasta entonces los frenos **no corren** —Codex sólo
+  avisa «Untrusted project-local configuration is disabled»— y quedan los hooks de git y el gate.
+- **Codex descarta `hooks.json` entero ante una clave que no conoce** (sólo `description` y
+  `hooks`). Por eso el aviso de «generado» va en `description` y el self-test lo exige.
+
+Verificado en vivo (2026-12-06, codex-cli 0.171.0) en un clon confiable con lo proyectado: un
+`apply_patch` sobre una ruta protegida y un `git add .` salen bloqueados con el motivo del repo.
+**Sin verificar** en Codex: `action-guard` tras una pregunta, `post-edit-check` y el `Stop` del gate.
 - **Antigravity no tiene hooks proyectados.** En agy 1.4.10 los hooks de workspace no dispararon
   en modo `-p` (2 intentos, 2026-12-06). Ahí las reglas llegan por `AGENTS.md`, los hooks de git
   y el gate: el freno existe, pero al commitear y no al editar.

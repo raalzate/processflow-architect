@@ -250,8 +250,8 @@ dos CLI tienen modo headless: `claude -p … --output-format stream-json --mcp-c
 --allowedTools "mcp__processflow__*"` y `codex exec --json -c mcp_servers.processflow.url=…`.
 El proceso main los lanza apuntando al servidor MCP de la app, traduce su stdout a eventos y
 los reenvía al renderer; el CLI usa la sesión que el usuario ya tiene en su máquina (§P4: sin
-SDKs ni llaves; la app no toca la red). Verificado en vivo con Claude Code 2.1.293; Codex sigue
-el contrato documentado y **no se verificó** (no está instalado en la máquina de desarrollo).
+SDKs ni llaves; la app no toca la red). Verificado en vivo con Claude Code 2.1.293; Codex y
+Antigravity se sumaron y verificaron en la feature 030 (abajo, «Los tres arneses»).
 
 | Pieza | Qué hace |
 |---|---|
@@ -297,8 +297,26 @@ no tiene herramientas para leer carpetas: el chat lo avisa.
 | `/tmp` compartido | El CLI corre en `userData/agent-cli`. |
 | Hilo del chat sin pruebas | La lógica pasó a `chat-state.ts` (puro, con test); no se agrega librería de componentes. |
 
-Quedan abiertos: verificar Codex y su barrera de herramientas, Windows real, y pruebas de IPC y
-empaquetado de punta a punta.
+Quedan abiertos: Windows real, y pruebas de IPC y empaquetado de punta a punta.
+
+**Los tres arneses (feature 030, #791).** El selector del tab ofrece Claude Code, Codex y
+Antigravity (`CHAT_CLIS_HABILITADOS`); cada uno con las mismas barreras, armadas en `args.ts`:
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| Lanzamiento | `claude -p --output-format stream-json` | `codex exec --json` | `agy --input-format stream-json --output-format stream-json -p=` |
+| MCP de la app | `--mcp-config <json>` | `-c mcp_servers.<n>.url=…` | `.agents/mcp_config.json` (`serverUrl`) escrito en el cwd de la corrida (`Launch.files`) |
+| Sólo las tools del chat | `--allowedTools` | `-c mcp_servers.<n>.enabled_tools=[…]` + `default_tools_approval_mode="approve"` (sin eso, toda llamada MCP muere en «requires approval») | `enabledTools` + `--settings` con `permissions.allow: mcp(<n>/*)` |
+| Sin shell ni escritura | `--disallowedTools` | `-c features.shell_tool=false`, sandbox `read-only` | `permissions.deny`: `command(*)`, `write_file(*)` (y `read_file(*)` sin carpetas) |
+| Sin ajustes ajenos | `--setting-sources ""` | `--ignore-user-config --ignore-rules --skip-git-repo-check` | `--disable-slash-commands`, cwd propio |
+| Prompt | stdin | stdin (`-` final) | stdin (`stream-json`) |
+| Reanudar | `--resume <id>` | `resume <id>` (con `-s`/`-C` **antes**) | `--conversation <id>` |
+| Sesión | `claude auth status` | `codex login status` | no informa: se asume y el error del CLI se muestra tal cual |
+
+Verificado en vivo (2026-12-06, Codex 0.171.0 y Antigravity 1.4.10) contra un servidor MCP HTTP
+de prueba con los lanzamientos que arma `buildLaunch`: lectura, escritura con la tool permitida,
+reanudación, y negación de una tool fuera de la lista y de la shell. **Sin verificar**: los dos
+dentro de la app corriendo (el tab, el IPC y el `focus` del servidor real) y Windows.
 
 ### 5f · Claude Code como motor de razonamiento de la app (feature 021, #451)
 
@@ -320,8 +338,26 @@ Dos trampas verificadas en vivo (2026-10-07): con stdin abierto el CLI espera 3 
 stderr; y lanzado desde un repo con hooks de Claude Code (un `Stop` que bloquea el cierre) hace
 un segundo turno y termina en `error_max_turns`. Por eso stdin cerrado, cwd neutral y
 `--setting-sources ""` también en el chat de 5e. Costo medido: ~3 a 13 s y ~US$ 0,10 por llamada.
-El **Analista** del panel sigue llamando al motor local directo (no pasa por el router): queda
-declarado como siguiente paso.
+
+**El modo «Arnés» completo (feature 030, #791).** El modo `cli` ya no es «Claude Code»: usa el
+arnés elegido en Ajustes (Claude Code, Codex o Antigravity) y la procedencia lo nombra. Y el
+**Analista** del panel dejó de llamar al motor local directo: en modo `cli` conversa, genera
+artefactos y construye razonando en el arnés.
+
+| Pieza | Qué hace |
+|---|---|
+| `src/lib/ai/agent-motor.ts` | `AgentMotor` (`generate` de un tiro + `conversation`): el contrato que el ciclo del analista necesita de un motor. `motorPorGenerador` lo arma sobre cualquier generador de un tiro reenviando lo hablado (el pedido inicial + los últimos `MAX_TURNOS_REENVIADOS` turnos). |
+| `analystTurnTask` (`tasks.ts`) | el turno del analista es una `AiTask` más: lo rutea el router (§P5), no un `if` por modo. |
+| `src/lib/ai/analyst-engine.ts` | `motorAnalista(ajustes)`: en modo `cli` con arnés disponible devuelve el motor del arnés; si no, `undefined` y el analista usa el motor local. |
+| `litert-agent.ts` | `LitertAgentInput.motor`: el ciclo, las tools y las confirmaciones son los de la app; sólo cambia quién razona. |
+
+Verificado en vivo (2026-12-06) con Codex y Antigravity, corriendo el ciclo del analista fuera de
+la app: una pregunta sobre el modelo y la generación de un artefacto. **Sin verificar**: dentro de
+la app corriendo, y Claude Code por ese mismo script (la corrida anidada no terminó). Límites
+declarados: los modos `remote` e `hybrid` mantienen al analista en el motor local; los flujos de
+análisis heredados (`runGenkit` en `useAnalysisHandlers.ts`) no pasan por el arnés; y si el arnés
+falla **durante** una llamada se informa la causa real, no se cae a local en silencio (sólo la
+*indisponibilidad* del CLI cae a local, declarándolo como respaldo).
 
 ### 5b · Configuración del servidor
 
@@ -353,7 +389,7 @@ Precedencia del proyecto: **`project` de la llamada → `use_project` → config
 | Herramienta | Qué hace |
 |---|---|
 | `list_skills` | skills instalables, qué traen y dónde van. |
-| `install_skill` | los escribe en `.claude/skills` (proyecto) o `~/.claude/skills` (usuario) **con la config del transporte real inyectada**: URL o stdio, herramientas realmente disponibles, workspace, notación por defecto y límites. Sin `overwrite` no pisa, pero **compara**: avisa cuál difiere del que generaría en vez de saltarlo en silencio. |
+| `install_skill` | los escribe en la carpeta de skills **del arnés del cliente** (`harness`; `auto` lo deduce de `clientInfo.name` con `harnessDeCliente`, y sin pista cae a Claude Code): Claude Code `.claude/skills`, Codex `.agents/skills`, Antigravity `.agents/skills` (usuario: `~/.gemini/config/skills`), opencode `.opencode/skills` (usuario: `~/.config/opencode/skills`) — registro en `src/lib/harnesses.ts`. Va **con la config del transporte real inyectada**: URL o stdio, herramientas realmente disponibles, workspace, notación por defecto y límites. Sin `overwrite` no pisa, pero **compara**: avisa cuál difiere del que generaría en vez de saltarlo en silencio. |
 
 Hoy hay tres (`SKILL_IDS` en `src/lib/mcp-skill.ts`): `documento-a-processflow` (documento →
 portafolio de diagramas), `disenar-diagrama` (un diagrama trazado a su fuente) y
@@ -436,6 +472,9 @@ proceso stdio que el cliente lanza, así que conecta siempre, y **puentea** a la
   `ELECTRON_RUN_AS_NODE=1 <binario> <app.asar>/build/main/mcp-stdio.js`. No es el proceso de la
   app: no abre ventana ni toma el candado de instancia única. Ajustes → Servidor MCP arma el
   bloque con las rutas reales (IPC `mcp-direct-launch`); en el repo, `npm run mcp:config`.
+  En los dos, en el formato del arnés que se elija (`mcpConfigBlock` de `src/lib/harnesses.ts`:
+  JSON de Claude Code, TOML de Codex, JSON de Antigravity u opencode; tabla en
+  `mcp-server/README.md`).
 - Si la app deja de responder **durante** una llamada, no se reintenta en local: pudo haberla
   hecho. El error pide verificar antes de reintentar.
 
@@ -489,6 +528,8 @@ CORS que el servidor no responde, así que queda bloqueado.
 | El puente IPC real (timeout, ventana cerrada, respuesta tardía) | — | **deuda**: probado por unidad con un `readApp` falso, no con Electron vivo |
 | Arnés completo por stdio (ingesta → citas → ambigüedades → calidad → revisión → export → install_skill) | script manual contra `mcp-server/index.ts` | verificado a mano (ver `STATUS.md`) |
 | Modo app end-to-end (`get_app_state` con la app viva, `export_as_view`, la banda vacía en el lienzo) | — | **deuda declarada**: se verifica a ojo |
+| Bloques de conexión y carpetas de skills por arnés | `src/lib/__tests__/harnesses.test.ts`, `mcp-tools.test.ts` | cubierta, en el gate; Codex y opencode además leídos por el CLI real |
+| Chat de la ficha y Analista sobre Codex / Antigravity | `src/lib/agent-cli/__tests__/`, `src/lib/ai/__tests__/` | cubierta por unidad; en vivo fuera de la app. **Deuda**: dentro de la app corriendo |
 | Cobertura exigida de `main/` y `mcp-server/` | `vitest.config.ts` | **no hay**: la cobertura se exige sólo en `src/lib/**` |
 
 ## Gotchas

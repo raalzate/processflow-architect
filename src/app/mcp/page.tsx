@@ -29,6 +29,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
 import { HarnessPicker, McpHarnessBlock, useHarnessElegido } from "@/components/settings/McpHarnessBlock";
+import { carpetaDeSkills, HARNESSES, type HarnessId } from "@/lib/harnesses";
 import { MCP_CLIENT_NAME, MCP_DEFAULT_PORT, appServerSpec } from "@/lib/mcp-settings";
 import {
   Card,
@@ -89,7 +90,7 @@ Mermaid antes de exportar.`;
 
 const TOOLS: { name: string; desc: string }[] = [
   { name: "get_app_state", desc: "Qué proyecto está activo, con qué notación, qué vistas existen y cuánto cupo queda. Es la primera llamada: evita que el agente exporte a ciegas y pise tu trabajo." },
-  { name: "list_skills / install_skill", desc: "Instalar los skills de este MCP en tu proyecto (o en ~/.claude/skills) con la configuración de tu servidor ya inyectada: transporte real, herramientas disponibles y límites." },
+  { name: "list_skills / install_skill", desc: "Instalar los skills de este MCP en la carpeta que lee tu arnés (proyecto o global) con la configuración de tu servidor ya inyectada: transporte real, herramientas disponibles y límites." },
   { name: "list_notations", desc: "Ver las notaciones (DDD, BPMN, C4, UML) y su guía de diseño." },
   { name: "describe_notation", desc: "Tipos válidos de una notación (el valor exacto para «type»), si son contenedores y su forma." },
   { name: "create_diagram", desc: "Abrir un diagrama nuevo (nombre + notación). Devuelve un diagramId." },
@@ -131,11 +132,13 @@ const STEPS: { icon: React.ElementType; title: string; body: string }[] = [
  * Tarjeta del skill descargable «documento-a-processflow»: convierte un
  * documento de negocio en un portafolio de diagramas usando este MCP. La
  * descarga genera el SKILL.md desde la constante embebida (sin depender del
- * repo), listo para colocar en `.claude/skills/` del usuario.
+ * repo), listo para colocar en la carpeta de skills del arnés elegido.
  */
-function SkillDownloadCard() {
-  // Un solo .zip con la estructura estándar de skills de Claude Code:
-  // <skill>/SKILL.md + <skill>/references/…  →  descomprimir en .claude/skills/.
+function SkillDownloadCard({ harness }: { harness: HarnessId }) {
+  const carpeta = carpetaDeSkills(harness, "project");
+  const carpetaGlobal = `~/${carpetaDeSkills(harness, "user")}`;
+  // Un solo .zip con la estructura estándar de skills (la misma en todos los arneses):
+  // <skill>/SKILL.md + <skill>/references/…  →  descomprimir en la carpeta del arnés.
   // Se entregan TODOS los skills: el flujo completo (documento → portafolio) y el
   // puntual (un diagrama). La vía recomendada es `install_skill` por MCP, que
   // además inyecta la configuración real del servidor; el zip es el plan B.
@@ -175,7 +178,8 @@ function SkillDownloadCard() {
             scope=&quot;project&quot; y projectDir = la raíz del repo)
           </pre>
           <p className="text-muted-foreground text-xs">
-            <code>install_skill</code> escribe <code>.claude/skills/&lt;skill&gt;/</code> con la
+            <code>install_skill</code> escribe <code>{carpeta}/&lt;skill&gt;/</code> (la carpeta que lee{" "}
+            {HARNESSES[harness].label}; el servidor la deduce de tu cliente) con la
             configuración de ESTE servidor inyectada: transporte (HTTP a la app o stdio del repo),
             herramientas realmente disponibles, workspace y límites. Reinicia la sesión del agente
             para que cargue el skill.
@@ -185,7 +189,7 @@ function SkillDownloadCard() {
         <ul className="text-sm space-y-2">
           {listSkills().map((s) => (
             <li key={s.id} className="rounded-md border p-3">
-              <code className="font-medium">/{s.id}</code>
+              <code className="font-medium">{HARNESSES[harness].invocar(s.id)}</code>
               <p className="text-muted-foreground mt-1">{s.summary}</p>
             </li>
           ))}
@@ -196,8 +200,8 @@ function SkillDownloadCard() {
             <Download className="w-4 h-4 mr-2" /> Descargar skills (.zip)
           </Button>
           <span className="text-xs text-muted-foreground">
-            Plan B sin MCP: descomprime en <code>.claude/skills/</code> de tu proyecto (o en{" "}
-            <code>~/.claude/skills/</code> para tenerlo global). Sin la configuración inyectada.
+            Plan B sin MCP: descomprime en <code>{carpeta}/</code> de tu proyecto (o en{" "}
+            <code>{carpetaGlobal}/</code> para tenerlo global). Sin la configuración inyectada.
           </span>
         </div>
       </CardContent>
@@ -354,7 +358,8 @@ export default function McpGuidePage() {
                 </CardTitle>
                 <CardDescription>
                   Si tienes el repositorio clonado, Claude Code descubre el servidor por el <code>.mcp.json</code> del
-                  repo (no necesita la app abierta). Los exports quedan como <code>.json</code> para importar a mano:
+                  repo (no necesita la app abierta); para otro arnés, <code>npm run mcp:config -- --codex</code>{" "}
+                  (o <code>--agy</code>, <code>--opencode</code>) imprime su bloque. Los exports quedan como <code>.json</code> para importar a mano:
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -435,8 +440,8 @@ export default function McpGuidePage() {
                 </CardTitle>
                 <CardDescription>
                   Pégalo en tu agente apuntando a tus propios documentos. Si trabajas con el
-                  repo, también existe el skill <code>/disenar-diagrama</code> (en{" "}
-                  <code>.claude/skills/</code>) que guía todo el flujo automáticamente:
+                  repo, también existe el skill <code>{HARNESSES[harness].invocar("disenar-diagrama")}</code> (instalalo con{" "}
+                  <code>install_skill</code>) que guía todo el flujo automáticamente:
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -513,7 +518,7 @@ export default function McpGuidePage() {
 
             {/* Skill descargable: flujo completo documento → portafolio */}
             <section id="skill" className="scroll-mt-4">
-              <SkillDownloadCard />
+              <SkillDownloadCard harness={harness} />
             </section>
 
             {/* Playground: probar las herramientas sin cliente externo */}
