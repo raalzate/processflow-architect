@@ -164,7 +164,7 @@ import { SEQUENCE_MESSAGES, SEQUENCE_MESSAGE_KINDS, type SequenceMessageKind } f
 import { FRAGMENT_OPS, FRAGMENT_OPS_LIST, type FragmentOp } from "../../src/lib/sequence/fragments";
 import { MAX_CUSTOM_VIEWS } from "../../src/lib/views-types";
 import type { GraphData } from "../../src/lib/types";
-import { imagenDeDataUrl, textoDeCaptura, type CapturaVista } from "../../src/lib/mcp/view-image";
+import { imagenDeDataUrl, textoDePantalla, type CapturaPantalla, textoDeCaptura, type CapturaVista } from "../../src/lib/mcp/view-image";
 
 // El enum sale del registro (P6): con la lista cableada, una notación nueva
 // existía en la app pero el MCP la rechazaba.
@@ -228,6 +228,11 @@ export interface McpToolsOptions {
    * humano (#670). Nunca rechaza: el fallo viaja como `{ ok: false, error }`.
    */
   captureApp?: () => Promise<CapturaVista>;
+  /**
+   * Presente sólo en el modo app: la VENTANA entera como la ve el humano
+   * (`get_screen`, feature 029). Nunca rechaza.
+   */
+  captureScreen?: () => Promise<CapturaPantalla>;
   /**
    * Presente sólo en el modo app: pide al renderer una ACCIÓN sobre el proyecto
    * (borrar o renombrar una vista). Nunca rechaza: el fallo viaja en el
@@ -2777,6 +2782,34 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
     );
   }
 
+  // Feature 029: la ventana ENTERA. `get_view_image` encuadra el diagrama; esto
+  // es lo que el humano tiene delante —pestañas, ficha, paneles, zoom, cursores—,
+  // que es el contexto que le falta al agente para entender un «acá» o un «esto».
+  if (opts.captureScreen) {
+    server.registerTool(
+      "get_screen",
+      {
+        title: "Pantalla completa de la app",
+        description:
+          "Una imagen (PNG) de la VENTANA ENTERA de la app tal como la ve el humano en este momento —encabezado, pestañas de vistas, lienzo con su zoom y desplazamiento reales, ficha y paneles abiertos, cursores de las personas y el tuyo— más el estado en texto (proyecto, vista abierta, ficha en foco). Usala al empezar para saber qué tiene delante el humano, cuando diga «acá» o «esto», y después de editar para comprobar cómo quedó a sus ojos. No mueve nada en la app. Distinta de get_view_image, que encuadra el diagrama completo aunque no entre en pantalla.",
+        inputSchema: {},
+      },
+      async () => {
+        const r = await opts.captureScreen!();
+        if (!r.ok) return fail(r.error);
+        const imagen = imagenDeDataUrl(r.dataUrl);
+        if (!imagen) return fail("La app devolvió algo que no es una imagen: volvé a pedirla.");
+        const estado = opts.getAppState?.() ?? null;
+        return {
+          content: [
+            { type: "text" as const, text: textoDePantalla(r.width, r.height, estado ? formatAppState(estado) : null) },
+            imagen,
+          ],
+        };
+      }
+    );
+  }
+
   // -- 4c-bis. Lectura del trabajo del humano (sólo modo app) --------------------
   // Sin esto el agente externo sólo escribe: no puede leer los artefactos que
   // generó la IA local ni continuar una vista que ya existe, y termina rehaciendo
@@ -3535,6 +3568,24 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
       const r = await opts.actOnApp!(request);
       return r.ok ? text(`✅ ${r.message}`) : fail(r.error);
     };
+
+    // Feature 029: el agente tiene cursor. Cada edición de vista ya lo mueve sola;
+    // esto es para señalar ANTES de actuar o mientras explica, como haría una persona.
+    server.registerTool(
+      "point_at",
+      {
+        title: "Señalar con tu cursor en el lienzo",
+        description:
+          "Mueve TU cursor en el lienzo del humano —el mismo que ve de un colaborador, con tu nombre— a un elemento, con una nota corta de lo que vas a hacer o estás explicando («voy a partir esto en dos», «acá falta el evento»). No edita nada. Las herramientas que editan una vista (add_view_element, update_view_element, add_view_edge…) ya mueven el cursor solas al elemento que tocan: usá point_at para anunciar ANTES de un cambio grande, para guiar una explicación, o con hide para retirarte. El cursor se va solo a los 15 s sin actividad.",
+        inputSchema: {
+          element: z.string().optional().describe("Nombre del elemento a señalar, como se ve en el lienzo. Sin esto, sólo cambia la nota."),
+          note: z.string().optional().describe("Qué estás haciendo, en una frase corta (máx. 80 caracteres). Se muestra junto a tu nombre."),
+          hide: z.boolean().optional().describe("true ⇒ ocultar tu cursor ahora."),
+          ...vista,
+        },
+      },
+      async ({ element, note, hide, view }) => editar({ kind: "point-at", element, note, hide, view })
+    );
 
     server.registerTool(
       "add_view_element",

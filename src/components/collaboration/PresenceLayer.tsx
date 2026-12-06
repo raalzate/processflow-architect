@@ -1,5 +1,6 @@
 "use client";
 import type { Presence } from "@/lib/collaboration/presence";
+import { agentLabel } from "@/lib/mcp/agent-presence";
 
 interface Box {
   x: number;
@@ -111,12 +112,22 @@ export function PresenceLayer({
               </g>
             ))}
             {/* Interpolar los paquetes evita saltos entre muestras de red a 25 Hz. */}
-            {peer.pointer ? (
+            {(() => {
+              // El agente se ancla a la caja real: sigue al elemento aunque el
+              // humano lo mueva, y viaja más despacio para que se vea a dónde va.
+              const anchor = peer.anchorId ? nodes.get(peer.anchorId) : undefined;
+              const at = anchor
+                ? { x: anchor.x + (anchor.width ?? 180) / 2, y: anchor.y + (anchor.height ?? 80) / 2 }
+                : peer.pointer;
+              if (!at) return null;
+              const label = peer.agent ? agentLabel(peer.name, peer.note) : peer.name.slice(0, 28);
+              return (
               <g
                 data-presence-pointer=""
+                data-presence-agent={peer.agent ? "" : undefined}
                 style={{
-                  transform: `translate(${peer.pointer.x}px, ${peer.pointer.y}px) scale(${1 / zoom})`,
-                  transition: "transform 80ms linear",
+                  transform: `translate(${at.x}px, ${at.y}px) scale(${1 / zoom})`,
+                  transition: peer.agent ? "transform 450ms ease-out" : "transform 80ms linear",
                 }}
               >
                 <path
@@ -128,16 +139,17 @@ export function PresenceLayer({
                 <rect
                   x={15}
                   y={18}
-                  width={Math.min(peer.name.length, 28) * 7 + 16}
+                  width={label.length * 7 + 16}
                   height={24}
                   rx={4}
                   fill={peer.color}
                 />
                 <text x={23} y={34} fill="white" fontSize={12} fontWeight={600}>
-                  {peer.name.slice(0, 28)}
+                  {label}
                 </text>
               </g>
-            ) : null}
+              );
+            })()}
           </g>
         ))}
     </g>

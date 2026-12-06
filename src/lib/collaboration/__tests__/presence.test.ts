@@ -33,4 +33,18 @@ describe("ephemeral presence", () => {
       sanitizePresence({ viewId: "design", connecting: { ...draft, sourceId: 42 } }, "ana", 100)?.connecting,
     ).toBeUndefined();
   });
+  it("lleva la marca, la nota y el ancla de un agente, acotadas", () => {
+    const p = sanitizePresence(
+      { name: "Claude", viewId: "design", pointer: null, selectedIds: [], agent: true, note: " agregó «Pago»\n" + "x".repeat(200), anchorId: "n1" },
+      "ana",
+      100,
+    )!;
+    expect(p.agent).toBe(true);
+    expect(p.anchorId).toBe("n1");
+    expect(p.note!.startsWith("agregó «Pago»")).toBe(true);
+    expect(p.note!.length).toBeLessThanOrEqual(80);
+    const humano = sanitizePresence({ name: "Ana", viewId: "design", agent: "sí", anchorId: 7 }, "ana", 100)!;
+    expect(humano.agent).toBeUndefined();
+    expect(humano.anchorId).toBeUndefined();
+  });
 });

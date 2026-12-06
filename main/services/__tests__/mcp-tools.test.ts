@@ -2731,3 +2731,51 @@ describe("registerProcessflowTools · get_view_image", () => {
     expect(res.isError).toBe(true);
   });
 });
+
+// Feature 029 (#780): el agente ve la ventana entera y tiene cursor propio.
+describe("registerProcessflowTools · get_screen y point_at", () => {
+  it("sin la app (modo stdio) no se registran", () => {
+    const { server, tools } = fakeServer();
+    registerProcessflowTools(server, { workspace: "/tmp/x" });
+    expect(tools.has("get_screen")).toBe(false);
+    expect(tools.has("point_at")).toBe(false);
+  });
+
+  it("get_screen devuelve la imagen de la ventana con su tamaño", async () => {
+    const { server, tools } = fakeServer();
+    registerProcessflowTools(server, {
+      workspace: "/tmp/x",
+      captureScreen: async () => ({ ok: true, dataUrl: "data:image/png;base64,iVBORw0KGgo=", width: 1600, height: 1000 }),
+    });
+    const res = await tools.get("get_screen")!.handler({});
+    expect(res.isError).toBeFalsy();
+    expect(res.content).toContainEqual({ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" });
+    expect(res.content.find((c: any) => c.type === "text").text).toContain("1600×1000");
+  });
+
+  it("get_screen dice por qué no hay imagen, sin colgarse", async () => {
+    const { server, tools } = fakeServer();
+    registerProcessflowTools(server, {
+      workspace: "/tmp/x",
+      captureScreen: async () => ({ ok: false, error: "La app no está abierta." }),
+    });
+    const res = await tools.get("get_screen")!.handler({});
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toContain("no está abierta");
+  });
+
+  it("point_at pide a la app mover el cursor, sin editar", async () => {
+    const pedidos: any[] = [];
+    const { server, tools } = fakeServer();
+    registerProcessflowTools(server, {
+      workspace: "/tmp/x",
+      actOnApp: async (request) => {
+        pedidos.push(request);
+        return { ok: true, message: 'Cursor en "Pago".' };
+      },
+    });
+    const res = await tools.get("point_at")!.handler({ element: "Pago", note: "voy a partirlo" });
+    expect(res.isError).toBeFalsy();
+    expect(pedidos).toEqual([{ kind: "point-at", element: "Pago", note: "voy a partirlo", hide: undefined, view: undefined }]);
+  });
+});

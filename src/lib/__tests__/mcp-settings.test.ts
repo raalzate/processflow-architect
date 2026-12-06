@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   clientConfigJson,
+  directClientConfigJson,
   mcpUrl,
   readMcpPrefs,
   MCP_DEFAULT_PORT,
@@ -46,5 +47,18 @@ describe("mcp-settings", () => {
         },
       })
     ).toEqual({ enabled: false, port: MCP_DEFAULT_PORT });
+  });
+
+  // Feature 029: conectar sin abrir la app.
+  it("el bloque directo lanza el binario en modo Node sobre el workspace de la app", () => {
+    const launch = { execPath: "/Apps/PF.app/Contents/MacOS/PF", entry: "/Apps/PF.app/Contents/Resources/app.asar/build/main/mcp-stdio.js", workspace: "/data/mcp-workspace" };
+    const s = JSON.parse(directClientConfigJson(launch, 7331)).mcpServers["processflow-architect"];
+    expect(s).toEqual({
+      type: "stdio",
+      command: launch.execPath,
+      args: [launch.entry],
+      env: { ELECTRON_RUN_AS_NODE: "1", PROCESSFLOW_WORKSPACE: "/data/mcp-workspace" },
+    });
+    expect(JSON.parse(directClientConfigJson(launch, 7400)).mcpServers["processflow-architect"].env.PROCESSFLOW_MCP_PORT).toBe("7400");
   });
 });

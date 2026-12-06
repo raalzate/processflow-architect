@@ -541,7 +541,8 @@ export class CollaborationEngine {
     if (!room || room.disposed || !ownId) return;
     const presence = sanitizePresence(raw, ownId, Date.now());
     if (!presence) return;
-    room.name = presence.name;
+    // El cursor de un agente (feature 029) es otra sesión de esta persona: no la renombra.
+    if (!presence.agent) room.name = presence.name;
     if (presence.sessionId) presence.id = `${ownId}:${presence.sessionId}`;
     if (!room.locations.has(presence.id) && [...room.locations.keys()].filter(id => id === ownId || id.startsWith(`${ownId}:`)).length >= 64) return;
     // Keep datagrams small even with a large selection or multibyte names.

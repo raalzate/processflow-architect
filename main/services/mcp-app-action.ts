@@ -36,10 +36,11 @@ export function initAppActionBridge(): void {
 function intentar(
   win: Electron.BrowserWindow,
   request: AppActionRequest,
-  timeoutMs: number
+  timeoutMs: number,
+  agent?: string
 ): Promise<AppActionResult | null> {
   const id = ++seq;
-  const state = request.kind === "collaboration" ? getAppState(win.webContents.id) : request.kind === "export-project" && request.mode === "new" ? undefined : assertAiWindowWritable(win);
+  const state = request.kind === "collaboration" || request.kind === "point-at" ? getAppState(win.webContents.id) : request.kind === "export-project" && request.mode === "new" ? undefined : assertAiWindowWritable(win);
   return new Promise<AppActionResult | null>((resolve) => {
     const timer = setTimeout(() => {
       pendientes.delete(id);
@@ -51,7 +52,7 @@ function intentar(
       resolve(r);
     });
     origins.set(id, win.webContents.id);
-    win.webContents.send("mcp-app-action", { id, request, expectedContext: { projectId: state?.projectId, branchId: state?.collaboration?.branchId } });
+    win.webContents.send("mcp-app-action", { id, request, agent, expectedContext: { projectId: state?.projectId, branchId: state?.collaboration?.branchId } });
   });
 }
 
@@ -65,6 +66,8 @@ export interface OpcionesAccion {
   windowId?: number;
   intentos?: number;
   timeoutMs?: number;
+  /** Nombre del agente que pide la acción: es el del cursor que ve el humano (029). */
+  agent?: string;
 }
 
 /** Pide una acción al renderer. Nunca rechaza: el fallo viaja como resultado. */
@@ -82,7 +85,7 @@ export async function actOnApp(request: AppActionRequest, opciones: OpcionesAcci
       };
     }
     let r: AppActionResult | null;
-    try { r = await intentar(win, request, timeoutMs); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    try { r = await intentar(win, request, timeoutMs, opciones.agent); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
     if (r) return r;
     if (intento < intentos) await esperar(BACKOFF_MS * 2 ** (intento - 1));
   }

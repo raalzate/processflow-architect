@@ -14,7 +14,8 @@
   },
   "include": [
     "main.ts",                
-    "preload.ts"               
+    "preload.ts",
+    "main/mcp-stdio.ts"
   ],
   "exclude": [
     "node_modules",                    

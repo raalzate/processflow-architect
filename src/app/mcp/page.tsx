@@ -118,6 +118,8 @@ const TOOLS: { name: string; desc: string }[] = [
   { name: "add_view_edge / update_view_edge / remove_view_edge", desc: "Lo mismo con las relaciones: conectar, reetiquetar, invertir («invert») o borrar. Encuentra la relación aunque la nombres al revés de como está dibujada." },
   { name: "set_view_graph", desc: "Reemplazar el contenido de una vista con un GraphData completo, conservando la posición que le diste a lo que ya estaba (se reconcilia por nombre). Es la puerta del modo creativo del constructor; un grafo sin elementos se rechaza." },
   { name: "get_view_image", desc: "Una imagen de la vista abierta tal como la ves vos, encuadrada a todo el contenido: el agente ve líneas cruzadas o cajas encimadas que el grafo no dice, y comprueba el resultado después de reacomodar." },
+  { name: "get_screen", desc: "Una imagen de la VENTANA ENTERA tal como la ves —pestañas, lienzo con tu zoom, ficha, paneles, cursores— más el estado en texto. Es como el agente entiende qué tenés delante cuando decís «acá»." },
+  { name: "point_at", desc: "El agente mueve SU cursor en tu lienzo a un elemento, con una nota corta de lo que va a hacer. Cada edición de vista también lo mueve sola: lo ves trabajar como a un colaborador." },
   { name: "get_focused_element", desc: "La caja cuya ficha tenés ABIERTA, entera: tipo, descripción, spec, metadatos, adjuntos y vecinos. Es lo que hace que «pulí esta caja» no necesite dictarle el nombre al agente; el botón «Enviar al agente» de la ficha le deja el prompt listo." },
   { name: "set_view_element_spec", desc: "Escribir la especificación de UNA caja de la vista abierta, nombrándola como en el lienzo; con «merge» completa sin pisar lo que escribiste vos. La ficha la muestra al momento en su tab Spec." },
 ];
@@ -290,7 +292,7 @@ export default function McpGuidePage() {
                   <Terminal className="w-5 h-5" /> ¿Qué es?
                 </CardTitle>
                 <CardDescription>
-                  Un servidor <b>MCP (Model Context Protocol)</b> por stdio que expone herramientas para que
+                  Un servidor <b>MCP (Model Context Protocol)</b> que expone herramientas para que
                   un agente (Claude Code, Codex…) <b>diseñe diagramas</b> — Event Storming DDD, BPMN, C4, UML —
                   analizando tus documentos, y los exporte al formato que esta app importa. Todo local, sin nube.
                 </CardDescription>
@@ -315,7 +317,35 @@ export default function McpGuidePage() {
                 <CodeBlock code={MCP_HTTP_JSON} />
                 <p className="text-xs text-muted-foreground">
                   El puerto (7331 por defecto) se cambia en Ajustes. La app debe estar abierta con el
-                  servidor activo para que el cliente conecte.
+                  servidor activo para que el cliente conecte: si tu cliente arranca con la app cerrada, usá la
+                  conexión directa de abajo.
+                </p>
+              </CardContent>
+            </Card>
+
+            {/* Conexión directa: sin abrir la app (feature 029) */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Plug className="w-5 h-5" /> Conexión directa: sin abrir la app
+                </CardTitle>
+                <CardDescription>
+                  El cliente lanza el servidor él mismo (stdio), así que <b>conecta aunque la app esté cerrada</b> y
+                  trabaja sobre el mismo workspace. Cuando la app está abierta con el servidor activo, le pasa las
+                  llamadas: las ediciones se ven en el lienzo al momento, con el cursor del agente. Abrir o cerrar
+                  la app a mitad de sesión no obliga a reconectar.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <p className="text-sm">
+                  El bloque con las rutas de tu instalación está en{" "}
+                  <Link href="/settings" className="underline text-primary">Ajustes → Servidor MCP</Link>, bajo
+                  «Conexión directa». Con el repo clonado, <code>npm run mcp:config</code> lo imprime con rutas
+                  absolutas (sirve desde cualquier carpeta).
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Con la app cerrada quedan las herramientas que no necesitan el lienzo (diseñar, validar,
+                  revisar, exportar a <code>.json</code>); una que sí lo necesita responde que hay que abrir la app.
                 </p>
               </CardContent>
             </Card>

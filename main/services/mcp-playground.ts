@@ -37,7 +37,8 @@ async function connectedClient(preferredWindow?: number): Promise<{ client: Clie
     exportMermaidToApp: (name, code) => deliverMcpDiagram({ name, content: code, mermaid: true }, windowId),
     getAppState: () => getAppState(windowId),
     readApp: request => readFromApp(request, windowId),
-    actOnApp: (request, options) => actOnApp(request, { ...options, windowId }),
+    // El Constructor del panel de IA también deja su cursor en el lienzo (029).
+    actOnApp: (request, options) => actOnApp(request, { ...options, windowId, agent: "Constructor" }),
     // El playground corre DENTRO de la app: mismas capacidades que el modo HTTP.
     transport: "http",
   });

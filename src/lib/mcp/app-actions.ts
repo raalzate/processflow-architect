@@ -63,8 +63,22 @@ export interface CreateSubviewRequest {
   view?: string;
 }
 
+/**
+ * Mover el cursor del agente sin editar nada (feature 029): señalar un elemento,
+ * anunciar lo que viene o esconderse. No cambia el proyecto, así que no exige
+ * permiso de escritura.
+ */
+export interface PointAtRequest {
+  kind: "point-at";
+  element?: string;
+  note?: string;
+  view?: string;
+  hide?: boolean;
+}
+
 export type AppActionRequest =
   | CollaborationAppRequest
+  | PointAtRequest
   | { kind: "delete-view"; name: string }
   | { kind: "rename-view"; name: string; newName: string }
   | CreateSubviewRequest
@@ -80,7 +94,7 @@ export const esAccionDeProyecto = (r: AppActionRequest): r is ProjectActionReque
 
 /** true → la petición edita el grafo de una vista (y no la vista como pestaña ni un proyecto). */
 export const esEdicionDeVista = (r: AppActionRequest): r is ViewEditRequest =>
-  r.kind !== "collaboration" && r.kind !== "delete-view" && r.kind !== "rename-view" && r.kind !== "create-subview" && !esAccionDeProyecto(r);
+  r.kind !== "collaboration" && r.kind !== "point-at" && r.kind !== "delete-view" && r.kind !== "rename-view" && r.kind !== "create-subview" && !esAccionDeProyecto(r);
 
 export type AppActionResult = { ok: true; message: string; data?: unknown } | { ok: false; error: string };
 

@@ -1,7 +1,7 @@
 # El servidor MCP — qué cubre y cómo se extiende
 
-Referencia **interna**. Para conectar un cliente desde afuera: `mcp-server/README.md`
-(stdio, repo clonado) y la guía en la app (`/mcp`, modo HTTP). Acá está lo que hay que
+Referencia **interna**. Para conectar un cliente desde afuera y ver el catálogo completo:
+`mcp-server/README.md` (los tres modos de conexión) y la guía en la app (`/mcp`). Acá está lo que hay que
 saber para **tocarlo**: qué herramientas existen, quién las sirve, qué es puro y qué no,
 y dónde se rompe.
 
@@ -13,10 +13,12 @@ notación soportada y llevarlo a Processflow Architect —con trazabilidad a la 
 revisión humana antes de subir nada— sin que el agente tenga que conocer el formato
 `GraphData` ni la geometría del lienzo.
 
-## Mapa: un registro, tres transportes
+## Mapa: un registro, cuatro puertas
 
 ```
 Claude Code / Codex ──stdio──▶ mcp-server/index.ts ───┐
+Claude Code / Codex ──stdio──▶ main/services/mcp-direct.ts ─┬─ memoria ──┤   (directo: sin la app)
+                                                     └─ HTTP ─▶ mcp-http.ts (si la app está abierta)
 Agente Constructor (panel de IA) ─memoria─▶ mcp-playground.ts ──┤
 Claude Code / Codex ──HTTP───▶ main/services/mcp-http.ts ──┤
 Guía /mcp (playground) ─memoria─▶ main/services/mcp-playground.ts ──┤
@@ -33,6 +35,9 @@ Guía /mcp (playground) ─memoria─▶ main/services/mcp-playground.ts ──�
 | `mcp-server/index.ts` | transporte **stdio** (modo desarrollo, `.mcp.json`). Workspace = `PROCESSFLOW_WORKSPACE` o cwd. |
 | `main/services/mcp-http.ts` | transporte **HTTP Streamable** embebido en la app; se activa en Ajustes → Servidor MCP (apagado por defecto). |
 | `main/services/mcp-playground.ts` | cliente+servidor por transporte **en memoria**: lo usa el playground de `/mcp` **y el agente Constructor del panel de IA** (014), que así construye sin abrir el puerto. |
+| `main/services/mcp-direct.ts` | servidor **directo** (029): frontal stdio con dos clientes detrás —el registro local en memoria y la app por HTTP—; elige destino por petición. Lo arrancan `mcp-server/index.ts --direct` (repo) y `main/mcp-stdio.ts` (binario instalado en modo Node). |
+| `src/lib/mcp/bridge.ts` | lo que el directo **decide** (puro): destino de cada llamada, URL sólo loopback, workspace de la app por sistema, mensajes. |
+| `src/lib/mcp/agent-presence.ts` | la **presencia del agente** (puro): a qué caja va su cursor en cada edición, la nota, su nombre, `point_at`. |
 | `main/services/mcp-app-state.ts` | cachea en el main el último retrato del lienzo que publica el renderer. |
 | `main/services/mcp-app-read.ts` | puente de LECTURA bajo demanda (main pregunta → renderer contesta, con timeout). |
 | `src/lib/mcp/*` | modelo, layout, validación, calidad, revisión, plan de vistas, estado de la app. Sin Electron, sin React (§P3). |
@@ -43,7 +48,11 @@ Guía /mcp (playground) ─memoria─▶ main/services/mcp-playground.ts ──�
 barrel `src/lib/mcp/index.ts`: `export *` no sobrevive la interop CJS de tsx/esbuild y los
 nombres se pierden en silencio.
 
-## Las herramientas (37)
+## Las herramientas
+
+El catálogo completo y vigente está en `mcp-server/README.md`; la prueba
+`main/services/__tests__/mcp-docs.test.ts` falla si una herramienta registrada no figura ahí, si
+figura una que no existe o si la marca **app** no coincide. Acá se explica el porqué de cada grupo.
 
 Agrupadas por fase del ciclo. Las marcadas **app** sólo se registran cuando el transporte
 las puede cumplir (existe el callback correspondiente en `McpToolsOptions`), así el cliente
@@ -198,6 +207,39 @@ soporta (electron #40380); el equivalente de escritorio es este servidor MCP.
 | `set_view_element_spec` **app** | escribe la spec de una caja de la vista abierta (`ViewEdit set-spec`, con `setElementSpec`): `merge: true` parchea, vacío sin merge borra, homónimos ⇒ opciones. |
 | Botón «Enviar al agente» (ficha) | enciende el servidor MCP si está apagado y copia el prompt de entrega (`src/lib/mcp/handoff.ts`). Es el tope: la app no puede abrir Claude Code ni empujarle un prompt. |
 | Skill `pulir-elemento` | el arnés corto: leer la ficha → proponer → confirmar → escribir. No diseña ni exporta. |
+
+### 5d-bis · El agente como colaborador: cursor y pantalla (feature 029, #780)
+
+Las ediciones de 5c aparecían en el lienzo **sin autor**: las cajas cambiaban y el humano tenía
+que leer el chat para saber qué había pasado y dónde. Un colaborador humano, en cambio, se ve.
+Ahora el agente usa la misma capa.
+
+```
+add_view_element / update_view_edge / … / point_at
+        │ actOnApp(request, { agent })            agent = x-processflow-agent | User-Agent
+        ▼
+AppContent (onMcpAppAction) ── applyViewEdit ── guardar
+        │ presenciaDeEdicion(antes, después, edición)   ← src/lib/mcp/agent-presence.ts (puro)
+        ▼
+CollaborationContext.announceAgent(nombre, vista, objetivo)
+        ├─ estado local → `peers` → PresenceLayer        (funciona SIN sala)
+        └─ collaborationPresence(…, { agent: true, sessionId: "agent-…" }) → sala → demás personas
+```
+
+| Pieza | Qué hace |
+|---|---|
+| `presenciaDeEdicion` | por cada `ViewEdit`: la caja a la que va el cursor (`anchorId` + `pointer` de respaldo), lo que se resalta y la nota («agregó «X»»). Lo quitado se busca en el grafo anterior; `set-graph` no inventa un objetivo. |
+| `Presence.agent / note / anchorId` | campos nuevos, saneados en `sanitizePresence`. Un cliente viejo los descarta y sigue viendo el puntero. |
+| `announceAgent` | guarda la presencia, la funde en `peers`, la publica a la sala con **sesión propia** y la caduca a los 15 s (`AGENT_TTL_MS`). Una nota sin objetivo conserva el lugar anterior. |
+| motor (`engine.presence`) | una presencia `agent` **no** renombra al participante: es otra sesión de la misma persona. |
+| `PresenceLayer` | ancla el cursor a la caja real (sigue al elemento si el humano lo mueve), transición más lenta para que se vea a dónde va, etiqueta «agente · nota». |
+| `point_at` **app** | acción `point-at`: señalar por nombre (`planPointAt`, no elige entre homónimos) u ocultar. No edita, así que no exige permiso de escritura sobre la rama. |
+| `get_screen` **app** | `captureScreenFromApp` (`mcp-app-capture.ts`): `webContents.capturePage()` de la ventana, reducida a 1600 px de ancho (`tamanoDePantalla`), con el estado en texto. No pasa por el renderer ni mueve el zoom, a diferencia de `get_view_image`. Respeta el sello (`AppState.sealed`, #756). |
+
+El nombre del agente: el servidor directo manda el `clientInfo.name` del cliente en la cabecera
+`x-processflow-agent`; por HTTP puro se usa el producto del `User-Agent`; el Constructor del
+panel de IA se llama «Constructor». Límite conocido: en la sala, la presencia de un agente dura
+lo que la de cualquier sesión sin latido (8 s, `livePresence`), menos que los 15 s locales.
 
 ### 5e · Chat con Claude Code o Codex dentro de la ficha (feature 020, #444)
 
@@ -373,7 +415,36 @@ forma de leer el trabajo del humano.
 El paso 7 no es decorativo: es el único punto donde un humano contrasta el diagrama contra
 la fuente. Un elemento sin cita aparece en `untraced` del paquete.
 
+## El servidor directo: conectar sin la app (feature 029)
+
+El problema: fuera del repo, la única entrada era la URL HTTP de la app, y un cliente que
+arranca con la app cerrada marca el servidor como caído y no reintenta. El directo es un
+proceso stdio que el cliente lanza, así que conecta siempre, y **puentea** a la app cuando está.
+
+- **Destino por petición** (`elegirDestino`): app viva → la app; si no, local si la herramienta
+  existe localmente; si no, un error que dice que hay que abrir la app. Nunca se queda con una
+  decisión vieja: `appViva()` hace `ping` al cliente HTTP guardado y reconecta si cayó.
+- **Aviso de cambio**: un sondeo cada 5 s compara la lista y manda `tools/list_changed`.
+- **Mismo workspace**: por defecto `userData/mcp-workspace` (`workspaceDeApp`), así que lo
+  diseñado con la app cerrada es lo que la app ve al abrirse. La app instalada pasa el suyo por
+  `PROCESSFLOW_WORKSPACE` porque el nombre de la carpeta de datos difiere del de desarrollo.
+- **Sólo loopback**: la URL se compone con `127.0.0.1` y un puerto validado; nada externo.
+- **Empaquetado**: `main/mcp-stdio.ts` entra por `tsconfig.electron.json` y se lanza con
+  `ELECTRON_RUN_AS_NODE=1 <binario> <app.asar>/build/main/mcp-stdio.js`. No es el proceso de la
+  app: no abre ventana ni toma el candado de instancia única. Ajustes → Servidor MCP arma el
+  bloque con las rutas reales (IPC `mcp-direct-launch`); en el repo, `npm run mcp:config`.
+- Si la app deja de responder **durante** una llamada, no se reintenta en local: pudo haberla
+  hecho. El error pide verificar antes de reintentar.
+
+Verificado en vivo (2026-12-06) con la app en desarrollo: con la app cerrada, 62 herramientas
+desde una carpeta ajena; con la app abierta, 89, edición en el lienzo con el cursor
+`claude-code`, y la entrada empaquetada con el binario de Electron en modo Node. **Sin
+verificar**: la ruta dentro de `app.asar` de un instalador real y Windows.
+
 ## Modo stdio vs modo app
+
+El modo directo es la suma de las dos columnas: se comporta como la de la app cuando la app
+está, y como la de stdio —sobre el workspace de la app— cuando no.
 
 | | stdio (`mcp-server/index.ts`) | app (`mcp-http.ts`) |
 |---|---|---|

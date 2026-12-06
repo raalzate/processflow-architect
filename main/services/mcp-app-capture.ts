@@ -9,7 +9,9 @@
 
 import { ipcMain } from "electron";
 import { mcpAppWindow } from "./mcp-app-window";
-import { CAPTURA_TIMEOUT_MS, type CapturaVista } from "../../src/lib/mcp/view-image";
+import { CAPTURA_TIMEOUT_MS, tamanoDePantalla, type CapturaPantalla, type CapturaVista } from "../../src/lib/mcp/view-image";
+import { getAppState } from "./mcp-app-state";
+import { SEALED_PROJECT_ERROR } from "../../src/lib/mcp/app-read";
 
 let seq = 0;
 const pendientes = new Map<number, (r: CapturaVista) => void>();
@@ -53,4 +55,30 @@ export function captureFromApp(windowId?: number): Promise<CapturaVista> {
     origins.set(id, win.webContents.id);
     win.webContents.send("mcp-app-capture", { id });
   });
+}
+
+/**
+ * La ventana ENTERA, como la ve el humano (`get_screen`, feature 029). A
+ * diferencia de `captureFromApp` no pasa por el renderer ni mueve el zoom: el
+ * main le pide el cuadro a Chromium. Nunca rechaza.
+ */
+export async function captureScreenFromApp(windowId?: number): Promise<CapturaPantalla> {
+  const win = mcpAppWindow(windowId);
+  if (!win) {
+    return { ok: false, error: "La app no está abierta: no hay pantalla que capturar. Pedile al usuario que abra Processflow Architect." };
+  }
+  // #756: una imagen de la ventana también saca el contenido de una copia prestada.
+  if (getAppState(win.webContents.id)?.sealed) return { ok: false, error: SEALED_PROJECT_ERROR };
+  try {
+    const imagen = await win.webContents.capturePage();
+    const real = imagen.getSize();
+    const destino = tamanoDePantalla(real.width, real.height);
+    if (imagen.isEmpty() || !destino.width) {
+      return { ok: false, error: "La ventana no tiene nada dibujado (¿está minimizada u oculta?). Pedile al humano que la traiga al frente y volvé a llamar." };
+    }
+    const final = destino.width === real.width ? imagen : imagen.resize({ width: destino.width, height: destino.height, quality: "good" });
+    return { ok: true, dataUrl: `data:image/png;base64,${final.toPNG().toString("base64")}`, ...destino };
+  } catch (e) {
+    return { ok: false, error: `No se pudo capturar la ventana: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }

@@ -40,6 +40,7 @@ import {
   type ProjectActionRequest,
 } from "@/lib/mcp/proyectos";
 import { applyViewEdit } from "@/lib/mcp/view-edit";
+import { planPointAt, presenciaDeEdicion } from "@/lib/mcp/agent-presence";
 import { artifactBodyMarkdown } from "@/lib/artifacts/to-markdown";
 import { readStoredArtifacts } from "@/context/AgentContext";
 import { readStoredCustomViews } from "@/context/ViewsContext";
@@ -349,7 +350,8 @@ const McpImportBridge = () => {
       return responder({ ok: true, message: mensajeEliminado(plan.name, org) });
     };
 
-    const off = electron.onMcpAppAction(({ id, request, expectedContext }) => {
+    const off = electron.onMcpAppAction(({ id, request, expectedContext, agent }) => {
+      const agente = agent?.trim() || "Agente";
       try {
         if (request.kind === "collaboration") {
           const collaboration = liveCollaboration.current;
@@ -402,7 +404,7 @@ const McpImportBridge = () => {
           })().catch((error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }));
           return;
         }
-        if (!(request.kind === "export-project" && request.mode === "new")) assertAiEdit(expectedContext);
+        if (!(request.kind === "export-project" && request.mode === "new") && request.kind !== "point-at") assertAiEdit(expectedContext);
         if (esAccionDeProyecto(request)) {
           void atenderProyecto(id, request).catch((e: any) =>
             electron.mcpAppActionReply?.(id, { ok: false, error: e?.message ?? "Error inesperado en la app." })
@@ -467,6 +469,25 @@ const McpImportBridge = () => {
           });
         }
 
+        // El agente señala sin editar (feature 029): mismo cursor que deja una edición.
+        if (request.kind === "point-at") {
+          const reply = (r: AppActionResult) => electron.mcpAppActionReply?.(id, r);
+          if (request.hide) {
+            liveCollaboration.current?.announceAgent(agente, activeView?.id ?? "design", null);
+            return reply({ ok: true, message: "Cursor oculto." });
+          }
+          const g = grafoDe(request.view);
+          if (!g.ok) return reply({ ok: false, error: g.error });
+          const plan = planPointAt(g.base, request.element, request.note);
+          if (!plan.ok) return reply({ ok: false, error: plan.error });
+          liveCollaboration.current?.announceAgent(agente, g.destino.id, plan.presence);
+          const abierta = g.destino.id === (activeView?.id ?? "design");
+          return reply({
+            ok: true,
+            message: `Cursor en ${request.element ? `"${request.element}"` : "la vista"} (vista "${g.destino.name}")${abierta ? "" : ". El humano tiene abierta otra vista: no lo ve hasta que entre a ésta"}.`,
+          });
+        }
+
         if (esEdicionDeVista(request)) {
           const g = grafoDe(request.view);
           if (!g.ok) {
@@ -490,6 +511,8 @@ const McpImportBridge = () => {
             return;
           }
           guardar(destino.id, r.graph);
+          // El humano ve QUIÉN lo hizo y DÓNDE, como con un colaborador (029).
+          liveCollaboration.current?.announceAgent(agente, destino.id, presenciaDeEdicion(base, r.graph, edicion));
           electron.mcpAppActionReply?.(id, {
             ok: true,
             message: `${r.message} (vista "${destino.name}")`,

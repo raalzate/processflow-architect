@@ -33,3 +33,30 @@ export function textoDeCaptura(view: string): string {
     "Para corregir: set_view_graph con las posiciones nuevas (el lienzo funde la geometría por nombre), o relayout_diagram sobre el diagrama del workspace y export_as_view. Después volvé a pedir la imagen para comprobar.",
   ].join("\n");
 }
+
+/** Respuesta del main a un pedido de la ventana entera (`get_screen`, feature 029). */
+export type CapturaPantalla =
+  | { ok: true; dataUrl: string; width: number; height: number }
+  | { ok: false; error: string };
+
+/**
+ * Ancho máximo de la imagen que viaja. Una pantalla retina duplica los píxeles
+ * sin sumar información para el agente, y la imagen se paga en tokens.
+ */
+export const PANTALLA_MAX_ANCHO = 1600;
+
+/** A qué tamaño se reduce la captura conservando la proporción; nunca agranda. */
+export function tamanoDePantalla(width: number, height: number, max = PANTALLA_MAX_ANCHO): { width: number; height: number } {
+  if (!(width > 0) || !(height > 0)) return { width: 0, height: 0 };
+  if (width <= max) return { width: Math.round(width), height: Math.round(height) };
+  return { width: max, height: Math.max(1, Math.round((height * max) / width)) };
+}
+
+/** El texto que acompaña la pantalla: qué se ve, de qué tamaño y el estado que la explica. */
+export function textoDePantalla(width: number, height: number, estado: string | null): string {
+  return [
+    `Ventana completa de la app tal como la ve el humano ahora (${width}×${height} px): encabezado, pestañas de vistas, lienzo con su zoom real, ficha y paneles abiertos, y los cursores presentes.`,
+    "Es lo que hay EN PANTALLA: lo que queda fuera del encuadre no sale. Para el diagrama entero usá get_view_image; para señalarle algo al humano, point_at.",
+    estado ? `\n${estado}` : "La app todavía no publicó su estado: llamá get_app_state.",
+  ].join("\n");
+}
