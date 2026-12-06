@@ -17,7 +17,7 @@
  */
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import fs, { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -29,7 +29,7 @@ import {
   type LaunchInput,
 } from "../../src/lib/agent-cli/args";
 import { parseLine, resultText, splitLines } from "../../src/lib/agent-cli/parse";
-import { parseAuthStatus, rutaDesdeShell } from "../../src/lib/agent-cli/status";
+import { parseAuthStatus, parseCodexLogin, rutaDesdeShell } from "../../src/lib/agent-cli/status";
 import { CLI_IDS, CLI_INFO, type ChatEvent, type CliId, type CliStatus } from "../../src/lib/agent-cli/types";
 
 /** Sin eventos durante este tiempo se da por colgado y se mata. */
@@ -76,6 +76,8 @@ export interface Deps {
   cwd?: string;
   /** Plataforma (para las pruebas de Windows). */
   platform?: NodeJS.Platform;
+  /** Escritura de los archivos de un lanzamiento (#791); inyectable para las pruebas. */
+  writeFile?: (destino: string, contenido: string) => void;
   /** Búsqueda en la shell de login (#462); inyectable para las pruebas. */
   shellLookup?: (comando: string) => Promise<string | null>;
 }
@@ -93,9 +95,36 @@ const opciones = (deps: Deps, conStdin = false) => ({
   cwd: deps.cwd ?? os.tmpdir(),
 });
 
+/**
+ * Directorio de trabajo de un lanzamiento (#791). Antigravity lee la config MCP
+ * de su workspace, así que cada lanzamiento que declara `files` corre en una
+ * subcarpeta propia del directorio neutral y ahí se escriben. Una ruta que se
+ * sale de esa carpeta se rechaza: `files` sale de `args.ts`, pero el main no
+ * escribe fuera de lo suyo por confiar en eso.
+ */
+export function prepararCwd(launch: Launch, deps: Deps): string {
+  const base = deps.cwd ?? os.tmpdir();
+  if (!launch.files?.length && !launch.subdir) return base;
+  const sub = (launch.subdir ?? "cli").replace(/[^A-Za-z0-9_-]/g, "");
+  const cwd = path.join(base, sub || "cli");
+  const escribir = deps.writeFile ?? escribirArchivo;
+  for (const f of launch.files ?? []) {
+    const destino = path.resolve(cwd, f.path);
+    if (!destino.startsWith(cwd + path.sep)) throw new Error(`Ruta fuera del directorio del agente: ${f.path}`);
+    escribir(destino, f.content);
+  }
+  if (!launch.files?.length) fs.mkdirSync(cwd, { recursive: true });
+  return cwd;
+}
+
+function escribirArchivo(destino: string, contenido: string): void {
+  fs.mkdirSync(path.dirname(destino), { recursive: true });
+  fs.writeFileSync(destino, contenido, "utf8");
+}
+
 function lanzar(bin: string, launch: Launch, deps: Deps): Proceso {
   const spawn = deps.spawn ?? (nodeSpawn as unknown as Spawn);
-  const p = spawn(bin, launch.args, opciones(deps, launch.stdin !== undefined));
+  const p = spawn(bin, launch.args, { ...opciones(deps, launch.stdin !== undefined), cwd: prepararCwd(launch, deps) });
   if (launch.stdin !== undefined) {
     // Un EPIPE (el CLI murió antes de leer) no debe tumbar el proceso main.
     p.stdin?.on("error", () => {});
@@ -171,10 +200,10 @@ function envConPath(deps: Deps): NodeJS.ProcessEnv {
  * Corre un comando corto y devuelve su salida, o null si falló o se colgó
  * (#462): un `--version` colgado dejaba el chat en «Buscando CLI…» para siempre.
  */
-function ejecutarCorto(bin: string, args: string[], deps: Deps): Promise<{ code: number | null; stdout: string } | null> {
+function ejecutarCorto(bin: string, args: string[], deps: Deps): Promise<{ code: number | null; stdout: string; stderr: string } | null> {
   return new Promise((resolve) => {
     let listo = false;
-    const fin = (r: { code: number | null; stdout: string } | null) => {
+    const fin = (r: { code: number | null; stdout: string; stderr: string } | null) => {
       if (listo) return;
       listo = true;
       resolve(r);
@@ -186,18 +215,20 @@ function ejecutarCorto(bin: string, args: string[], deps: Deps): Promise<{ code:
       return fin(null);
     }
     let out = "";
+    let err = "";
     const t = setTimeout(() => {
       terminar(p, deps);
       fin(null);
     }, deps.shortTimeoutMs ?? SHORT_TIMEOUT_MS);
     p.stdout?.on("data", (d: Buffer | string) => (out += String(d)));
+    p.stderr?.on("data", (d: Buffer | string) => (err += String(d)));
     p.on("error", () => {
       clearTimeout(t);
       fin(null);
     });
     p.on("close", (code) => {
       clearTimeout(t);
-      fin({ code, stdout: out });
+      fin({ code, stdout: out, stderr: err });
     });
   });
 }
@@ -228,8 +259,8 @@ export async function resolveCliAsync(cli: CliId, deps: Deps = {}): Promise<stri
 }
 
 /**
- * Qué CLI hay: instalado, versión y —para Claude— si hay sesión iniciada
- * (#462): «instalado» no implica poder usarlo, y sin sesión cada llamada
+ * Qué CLI hay: instalado, versión y —para Claude y Codex— si hay sesión iniciada
+ * (#462, #791): «instalado» no implica poder usarlo, y sin sesión cada llamada
  * fallaba con «Not logged in».
  */
 export async function cliStatus(deps: Deps = {}): Promise<CliStatus[]> {
@@ -240,9 +271,10 @@ export async function cliStatus(deps: Deps = {}): Promise<CliStatus[]> {
       const v = await ejecutarCorto(bin, ["--version"], deps);
       if (!v || v.code !== 0) return { cli, installed: false };
       const version = v.stdout.trim().split("\n")[0];
-      if (cli !== "claude") return { cli, installed: true, version };
-      const a = await ejecutarCorto(bin, ["auth", "status"], deps);
-      const loggedIn = a ? parseAuthStatus(a.stdout) : undefined;
+      // Antigravity no tiene un comando que lo diga: queda sin afirmar (#791).
+      if (cli === "agy") return { cli, installed: true, version };
+      const a = await ejecutarCorto(bin, cli === "claude" ? ["auth", "status"] : ["login", "status"], deps);
+      const loggedIn = !a ? undefined : cli === "claude" ? parseAuthStatus(a.stdout) : parseCodexLogin(`${a.stdout}\n${a.stderr}`);
       return { cli, installed: true, version, ...(loggedIn !== undefined ? { loggedIn } : {}) };
     })
   );

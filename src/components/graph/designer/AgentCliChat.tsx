@@ -410,7 +410,7 @@ export function AgentCliChat(props: AgentCliChatProps) {
           </SelectTrigger>
           <SelectContent>
             {CHAT_ENGINES.map((e) => (
-              // Codex se ve pero no se elige: sin barrera de herramientas verificada (#461).
+              // Un CLI sin barrera de herramientas verificada se ve pero no se elige (#461, #791).
               <SelectItem key={e} value={e} className="text-xs" disabled={!engineHabilitado(e)}>
                 {engineLabel(e)}
                 {!engineHabilitado(e)
@@ -566,7 +566,7 @@ export function AgentCliChat(props: AgentCliChatProps) {
           ))}
           {!esCli(engine) && (
             <span className="text-xs text-muted-foreground">
-              La IA de la app no lee carpetas: elegí Claude Code para usarlas.
+              La IA de la app no lee carpetas: elegí un agente (Claude Code, Codex o Antigravity) para usarlas.
             </span>
           )}
         </div>

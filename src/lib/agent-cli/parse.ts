@@ -72,7 +72,12 @@ function parseCodex(j: any): ChatEvent[] {
       if (it.type === "mcp_tool_call") {
         return [
           { type: "tool_use", name: `${str(it.server)}.${str(it.tool)}`, input: it.arguments },
-          ...(it.result !== undefined ? [{ type: "tool_result" as const, text: textOfResult(it.result?.content ?? it.result) }] : []),
+          // Una tool rechazada llega con `result: null` y el motivo en `error` (verificado, #791).
+          ...(it.error
+            ? [{ type: "tool_result" as const, text: `Error: ${str(it.error?.message ?? it.error)}` }]
+            : it.result != null
+              ? [{ type: "tool_result" as const, text: textOfResult(it.result?.content ?? it.result) }]
+              : []),
         ];
       }
       return [];
@@ -95,7 +100,24 @@ function parseAgy(j: any): ChatEvent[] {
       return j.conversation_id ? [{ type: "session", sessionId: str(j.conversation_id) }] : [];
     case "step_update": {
       const s = j.step_update ?? {};
-      return s.step_type === "agent_response" && s.text_delta ? [{ type: "text", delta: str(s.text_delta) }] : [];
+      if (s.step_type === "agent_response") return s.text_delta ? [{ type: "text", delta: str(s.text_delta) }] : [];
+      if (s.step_type !== "tool") return [];
+      // Tools (#791): ACTIVE = la llamada; DONE/ERROR = su resultado. Las del MCP
+      // pasan por `call_mcp_tool`, con servidor y tool en los parámetros.
+      const info = s.tool_info ?? {};
+      const p = info.parameters ?? {};
+      const mcp = str(s.tool_name) === "call_mcp_tool";
+      if (s.state === "ACTIVE") {
+        return [
+          {
+            type: "tool_use",
+            name: mcp ? `${str(p.ServerName)}.${str(p.ToolName)}` : str(s.tool_name),
+            input: mcp ? p.Arguments : p,
+          },
+        ];
+      }
+      if (s.state === "ERROR") return [{ type: "tool_result", text: `Error: ${str(info.error?.message ?? info.error)}` }];
+      return s.state === "DONE" && info.output !== undefined ? [{ type: "tool_result", text: str(info.output) }] : [];
     }
     case "result": {
       const r = j.result ?? {};
