@@ -12,6 +12,8 @@
  * Así una herramienta renombrada rompe un test, no la corrida del usuario.
  */
 
+import { classifyIntent } from "./builder-intent";
+
 export type AgentId = "analista" | "constructor";
 
 /** Tarjeta que ve el humano con el chat vacío: quién atiende y qué pedirle. */
@@ -186,7 +188,10 @@ const OBJETOS_DEL_MODELO = borde(
 );
 
 export function pideEscritura(mensaje: string): boolean {
-  return VERBOS_ESCRITURA.test(mensaje) && OBJETOS_DEL_MODELO.test(mensaje);
+  if (!VERBOS_ESCRITURA.test(mensaje) || !OBJETOS_DEL_MODELO.test(mensaje)) return false;
+  // «¿cómo agrego una caja?» nombra un verbo y un objeto y es una PREGUNTA (#800):
+  // el analista la contesta en vez de mandar al humano a otro agente.
+  return classifyIntent(mensaje, { elementos: 0 }).modo !== "consulta";
 }
 
 /** Lo que contesta el analista cuando le piden cambiar el modelo. */

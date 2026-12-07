@@ -43,6 +43,7 @@ import {
   type AgentId,
 } from "@/lib/ai/agent-profiles";
 import { runBuilderAgent, answerBuilderAgent } from "@/lib/ai/builder-agent";
+import { turnosPrevios } from "@/lib/ai/builder-intent";
 import type { BuilderRunState } from "@/lib/ai/builder-run";
 import { loadAiSettings, modelFor } from "@/lib/ai/remote-settings";
 import { motorAnalista } from "@/lib/ai/analyst-engine";
@@ -529,10 +530,17 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
    * así el sí/no del humano retoma exactamente donde quedó.
    */
   const correrConstructor = useCallback(
-    async (mensaje: string, assistantId: string, previo?: { estado: BuilderRunState; opcionId: string }) => {
+    async (
+      mensaje: string,
+      assistantId: string,
+      previo?: { estado: BuilderRunState; opcionId: string },
+      historial?: { role: string; content: string }[]
+    ) => {
       const ajustes = loadAiSettings();
       const entrada = {
         message: mensaje,
+        // Lo conversado antes (#800): «hacelo» y «¿y por qué?» sólo se entienden con eso.
+        history: historial,
         vistas: vistasConocidas,
         notation: (activeView?.notation ?? graphData?.notation) as string | undefined,
         // La vista ABIERTA con su contenido: es lo que decide el modo de la
@@ -604,7 +612,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         prev.map((m) => (m.id === messageId ? { ...m, builderQuestion: undefined } : m))
       );
       try {
-        await correrConstructor(pedidoOriginal, messageId, { estado, opcionId });
+        await correrConstructor(pedidoOriginal, messageId, { estado, opcionId }, turnosPrevios(messages, messageId));
       } finally {
         setBusy(false);
       }
@@ -655,7 +663,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         ]);
         setBusy(true);
         try {
-          await correrConstructor(trimmed, assistantId);
+          await correrConstructor(trimmed, assistantId, undefined, turnosPrevios(messages));
         } catch (e: any) {
           setMessages((prev) =>
             prev.map((m) =>
