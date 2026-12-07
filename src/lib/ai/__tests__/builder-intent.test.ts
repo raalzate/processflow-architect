@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { classifyIntent, destinoDe, nombreLibre } from "../builder-intent";
+import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, parseIntencion, turnosPrevios } from "../builder-intent";
 import { notationTypes } from "../../notations";
 
 const vacia = { elementos: 0, tipos: notationTypes("c4", { includeContainers: true }) };
 const conContenido = { ...vacia, elementos: 6 };
 
 describe("classifyIntent · la tabla de pedidos reales", () => {
-  const tabla: [string, "creativo" | "editor" | "ambiguo"][] = [
+  const tabla: [string, "creativo" | "editor" | "consulta" | "ambiguo"][] = [
     ["crear un ejemplo MVC de un producto en Spring Boot", "creativo"],
     ["hacéme un diagrama C4 de la tienda", "creativo"],
     ["modelá el proceso de alta", "creativo"],
@@ -17,8 +17,12 @@ describe("classifyIntent · la tabla de pedidos reales", () => {
     ["borrá el Servicio de Pagos", "editor"],
     ["renombrá Web a Portal", "editor"],
     ["conectá Web con la API", "editor"],
-    ["hola", "ambiguo"],
-    ["¿qué tiene esta vista?", "ambiguo"],
+    // #800: un saludo y una pregunta se CONTESTAN; antes caían en «ambiguo» y el
+    // agente preguntaba si proponer el diagrama o cambiar algo.
+    ["hola", "consulta"],
+    ["¿qué tiene esta vista?", "consulta"],
+    ["para que dos alb?", "consulta"],
+    ["el checkout", "ambiguo"],
   ];
 
   for (const [pedido, modo] of tabla) {
@@ -99,5 +103,60 @@ describe("nombreLibre", () => {
     expect(nombreLibre("Pagos", ["Modelo"])).toBe("Pagos");
     expect(nombreLibre("Pagos", ["pagos"])).toBe("Pagos (2)");
     expect(nombreLibre("Logística", ["Logistica", "Logística (2)"])).toBe("Logística (3)");
+  });
+});
+
+/** Lo que el modelo contesta cuando se le pide desempatar (#800). */
+describe("parseIntencion", () => {
+  it("lee la intención y el motivo, con texto alrededor del JSON", () => {
+    expect(parseIntencion('Claro:\n{"intencion":"consulta","motivo":"evalúa una idea"}\n')).toEqual({
+      modo: "consulta",
+      motivo: "Lo decidió el modelo: evalúa una idea",
+    });
+    expect(parseIntencion('{"intencion":"Editor"}').modo).toBe("editor");
+    expect(parseIntencion('{"intencion":"creativo","motivo":""}').motivo).toContain("sin motivo");
+  });
+
+  it("lo que no se puede leer, o una intención inventada, es «ambiguo»: nunca una escritura", () => {
+    for (const raw of ["", "no sé", "{rota", '{"intencion":"crear"}', '{"intencion":42}', '{"otra":"cosa"}', '{"intencion":"ambiguo"}']) {
+      expect(parseIntencion(raw).modo).toBe("ambiguo");
+    }
+  });
+});
+
+describe("opcionesDeModo", () => {
+  it("la primera salida es la que no toca el lienzo", () => {
+    expect(opcionesDeModo().map((o) => o.id)).toEqual(["consulta", "creativo", "editor"]);
+  });
+});
+
+describe("turnosPrevios", () => {
+  const hilo = [
+    { id: "u1", role: "user", content: "hacé un diagrama de tres capas" },
+    { id: "a1", role: "assistant", content: "Listo: publiqué el diagrama." },
+    { id: "u2", role: "user", content: "¿y si agregamos una caché?" },
+    { id: "a2", role: "assistant", content: "" },
+  ];
+
+  it("al enviar: todo lo dicho, sin los globos vacíos", () => {
+    expect(turnosPrevios(hilo.slice(0, 2))).toEqual([
+      { role: "user", content: "hacé un diagrama de tres capas" },
+      { role: "assistant", content: "Listo: publiqué el diagrama." },
+    ]);
+  });
+
+  it("al responder una pregunta del agente: corta en ese mensaje y saca el pedido que lo originó", () => {
+    expect(turnosPrevios(hilo, "a2").map((t) => t.content)).toEqual([
+      "hacé un diagrama de tres capas",
+      "Listo: publiqué el diagrama.",
+    ]);
+  });
+
+  it("acota la cantidad y el largo de cada turno", () => {
+    const largo = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${i} ${"x".repeat(3000)}` }));
+    const t = turnosPrevios(largo);
+    expect(t).toHaveLength(8);
+    expect(t[7].content.startsWith("29 ")).toBe(true);
+    expect(t.every((x) => x.content.length <= 1200)).toBe(true);
   });
 });

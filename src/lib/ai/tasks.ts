@@ -9,6 +9,7 @@
 // =============================================================================
 
 import type { AiTask } from "./router";
+import { parseIntencion, type ModoConstructor } from "./builder-intent";
 import {
   promptDescribeNode,
   promptLinkLabel,
@@ -472,6 +473,116 @@ export const builderTurnTask: AiTask<{ prompt: string; system?: string }, string
   id: "builder-turn",
   tier: "heavy",
   buildPrompt: (i) => ({ prompt: i.prompt, system: i.system }),
+  parse: (raw) => raw.trim(),
+};
+
+// --- Intención del pedido al CONSTRUCTOR (#800) ---
+
+/** Turnos previos que se le muestran al modelo: «hacelo» sólo se entiende con lo de antes. */
+export const INTENT_MAX_TURNOS = 4;
+
+const turnosRecientes = (historial: { role: string; content: string }[] | undefined, n: number, tope: number) =>
+  (historial ?? [])
+    .slice(-n)
+    .map((h) => `${h.role === "user" ? "HUMANO" : "AGENTE"}: ${h.content.slice(0, tope)}`)
+    .join("\n");
+
+/**
+ * Desempate de intención: `classifyIntent` resuelve por reglas lo que la FORMA
+ * de la frase deja claro; esto corre sólo cuando no alcanza («¿y si agregamos
+ * una caché?», «hacelo», «el servicio hace demasiadas cosas»). Una inferencia
+ * corta dice si el humano quiere una respuesta, un diagrama entero o un cambio
+ * puntual. `heavy` como el resto del constructor: nunca cae al motor local (#666).
+ *
+ * El prompt define cada intención por lo que HACE el agente después —es eso lo
+ * que el modelo tiene que elegir— y fija el desempate del lado seguro: ante la
+ * duda, `consulta`, que no escribe.
+ */
+export const intentTask: AiTask<
+  {
+    mensaje: string;
+    vista?: { nombre?: string; elementos: number; notation?: string };
+    historial?: { role: string; content: string }[];
+  },
+  { modo: ModoConstructor; motivo: string }
+> = {
+  id: "builder-intent",
+  tier: "heavy",
+  structured: true,
+  buildPrompt: (i) => {
+    const previo = turnosRecientes(i.historial, INTENT_MAX_TURNOS, 400);
+    return {
+      prompt: [
+        i.vista
+          ? `VISTA ABIERTA: "${i.vista.nombre ?? "sin nombre"}"${i.vista.notation ? ` (${i.vista.notation})` : ""}, ${i.vista.elementos} elemento(s).`
+          : "",
+        previo ? `CONVERSACIÓN PREVIA:\n${previo}` : "",
+        `MENSAJE DEL HUMANO: ${i.mensaje}`,
+        'Respondé SÓLO con JSON: {"intencion":"consulta|creativo|editor|ambiguo","motivo":"<una frase>"}',
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      system: [
+        "Clasificás la INTENCIÓN de un mensaje en el chat de una herramienta de diagramas de arquitectura.",
+        "Elegí UNA, por lo que el agente debe hacer después:",
+        "- consulta: el humano quiere una RESPUESTA en texto (pregunta, pide explicar, opinar, comparar, evaluar una idea, o conversa). El diagrama NO se modifica.",
+        "- creativo: quiere que se dibuje o rehaga un diagrama ENTERO.",
+        "- editor: quiere UN cambio concreto sobre el diagrama que ya está (agregar, quitar, renombrar, conectar, mover).",
+        "- ambiguo: ni con la conversación previa se puede saber.",
+        "Una idea planteada como pregunta («¿y si agregamos X?», «¿se puede…?») es consulta: quiere evaluarla antes de hacerla.",
+        "Una observación o una opinión sin orden («esto no escala», «el servicio hace demasiado», «la base debería estar replicada») es consulta: dice cómo ve el diagrama, no pide tocarlo.",
+        "Un mensaje corto que confirma o remite a lo anterior («dale», «hacelo», «sí») toma la intención de lo que el AGENTE propuso en el turno previo.",
+        "Ante la duda entre consulta y una escritura, elegí consulta: modificar el diagrama sin que lo pidan es el error grave.",
+      ].join("\n"),
+    };
+  },
+  parse: (raw) => parseIntencion(raw),
+};
+
+/** Turnos previos que entran a la respuesta de una consulta: el hilo, no el archivo. */
+export const ANSWER_MAX_TURNOS = 6;
+
+/**
+ * La respuesta a una CONSULTA hecha al constructor (#800): «¿para qué dos ALB?».
+ * El modelo recibe la vista abierta en Mermaid y contesta sobre ESE diagrama; no
+ * tiene herramientas, así que no puede tocar nada. Si de la respuesta se sigue
+ * un cambio, lo ofrece y espera: lo hace el próximo pedido del humano.
+ */
+export const builderAnswerTask: AiTask<
+  {
+    pregunta: string;
+    vista?: { nombre?: string; notation?: string; diagrama?: string };
+    historial?: { role: string; content: string }[];
+  },
+  string
+> = {
+  id: "builder-answer",
+  tier: "heavy",
+  buildPrompt: (i) => {
+    const previo = turnosRecientes(i.historial, ANSWER_MAX_TURNOS, 800);
+    return {
+      prompt: [
+        i.vista?.diagrama
+          ? `DIAGRAMA ABIERTO — vista "${i.vista.nombre ?? "sin nombre"}"${i.vista.notation ? ` (${i.vista.notation})` : ""}, en Mermaid:\n${i.vista.diagrama}`
+          : `La vista "${i.vista?.nombre ?? "abierta"}" está vacía: todavía no hay diagrama.`,
+        previo ? `CONVERSACIÓN PREVIA:\n${previo}` : "",
+        `PREGUNTA: ${i.pregunta}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      system: [
+        "Sos el agente CONSTRUCTOR de Processflow Architect, un arquitecto de software que conversa sobre el diagrama del humano.",
+        "El humano hizo una PREGUNTA: respondela. No modificás nada en este turno y no decís que lo hiciste.",
+        "Respondé sobre ESTE diagrama: nombrá sus elementos y relaciones tal como aparecen.",
+        "Si la pregunta es por qué algo está así, explicá la razón de diseño con tu conocimiento de arquitectura —para qué sirve, qué pasaría sin eso— aunque el diagrama no la escriba: es la razón habitual de ese patrón, y decí si en este caso se justifica o sobra.",
+        "Si algo que preguntan no está en el diagrama, decí que no está en vez de suponerlo.",
+        "Sé directo: la respuesta primero, en pocas frases; sin repetir la pregunta ni listar todo el diagrama.",
+        "Si de tu respuesta se sigue un cambio útil, ofrecelo en UNA frase al final («Si querés, lo agrego») y esperá: no lo hagas.",
+        "A un saludo o un agradecimiento, contestá breve y decí qué podés hacer: responder sobre el modelo, proponer un diagrama completo o cambiar algo puntual.",
+        "Respondé en español, en texto plano o Markdown simple. Nunca en JSON.",
+      ].join("\n"),
+    };
+  },
   parse: (raw) => raw.trim(),
 };
 

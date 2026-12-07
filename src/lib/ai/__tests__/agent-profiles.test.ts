@@ -111,6 +111,14 @@ describe("el analista no escribe", () => {
     expect(pideEscritura("generá un ADR sobre la mensajería")).toBe(false);
   });
 
+  it("una pregunta que nombra un verbo y un objeto sigue siendo una pregunta (#800)", () => {
+    expect(pideEscritura("¿cómo agrego una caja nueva?")).toBe(false);
+    expect(pideEscritura("¿qué pasa si borro el contenedor Backend?")).toBe(false);
+    expect(pideEscritura("explicame para qué sirve conectar esos dos nodos")).toBe(false);
+    // La cortesía no la vuelve pregunta: sigue siendo un pedido de cambio.
+    expect(pideEscritura("¿podés agregar un elemento Orden?")).toBe(true);
+  });
+
   it("el aviso manda al agente correcto, no sólo dice que no", () => {
     expect(avisoAgenteEquivocado()).toMatch(/Constructor/);
   });
