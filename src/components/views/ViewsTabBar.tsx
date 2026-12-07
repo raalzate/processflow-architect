@@ -114,12 +114,17 @@ function SubViewItems({
         // De qué nodo del padre cuelga: dice POR DÓNDE se entra al subproceso.
         const origen = originsOf(embedViews, id).find((o) => o.parentViewId === parentId);
         const etiqueta = (
-          <span className="flex min-w-0 items-center gap-1.5">
+          // El nombre manda: no se encoge (hasta su tope) y el recorte lo absorbe el nodo
+          // de origen. Si igual se corta, el `title` deja leerlo entero (#695).
+          <span
+            className="flex min-w-0 items-center gap-1.5"
+            title={origen?.nodeName ? `${v.name} · desde ${origen.nodeName}` : v.name}
+          >
             <ViewIcon view={v} className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{v.name}</span>
+            <span className="max-w-[16rem] shrink-0 truncate">{v.name}</span>
             <NotationBadge view={v} />
             {origen?.nodeName && (
-              <span className="truncate text-2xs text-muted-foreground">· {origen.nodeName}</span>
+              <span className="min-w-0 truncate text-2xs text-muted-foreground">· {origen.nodeName}</span>
             )}
           </span>
         );
@@ -322,7 +327,7 @@ export function ViewsTabBar() {
                   />
                 ) : (
                   <span className="flex items-center gap-1.5">
-                    <span className="max-w-[120px] truncate font-medium">{v.name}</span>
+                    <span className="max-w-[200px] truncate font-medium">{v.name}</span>
                     {/* La badge de notación aplica a toda vista de grafo (DDD/BPMN/C4/UML),
                         incluida la del MODELO del proyecto: es la que fija la paleta de todo
                         y, sin badge, un proyecto C4 parecía no tener su diagrama. Una vista
@@ -362,7 +367,8 @@ export function ViewsTabBar() {
                       {hijos.length}
                     </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-60">
+                  {/* Ancho según el contenido: con 240 px fijos el nombre quedaba en «Base de …» (#695). */}
+                  <DropdownMenuContent align="start" className="w-max min-w-60 max-w-[min(28rem,calc(100dvw-1.5rem))]">
                     <SubViewItems
                       views={views}
                       embedViews={embedViews}
