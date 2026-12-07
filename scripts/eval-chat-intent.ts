@@ -141,7 +141,10 @@ async function main() {
   }
   console.log(`   acierto del modelo: ${aciertos}/${aDesempatar.length} (${pct(aciertos, aDesempatar.length)}) · escrituras por una consulta: ${graves} · media ${Math.round(ms / Math.max(1, aDesempatar.length))} ms`);
   if (!args.includes("--todo") && !limite) {
-    const finales = exactas + aciertos;
+    // Lo que las reglas resolvieron solas y bien, más lo que el modelo desempató bien:
+    // un «ambiguo» acertado por las reglas no es todavía una intención final.
+    const resueltas = porReglas.filter((r) => r.reglas !== "ambiguo" && r.reglas === esperadaFinal(r)).length;
+    const finales = resueltas + aciertos;
     console.log(`\n== Reglas + modelo: ${finales}/${todos.length} (${pct(finales, todos.length)}) contra la intención final`);
   }
 

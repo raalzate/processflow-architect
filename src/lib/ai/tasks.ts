@@ -530,7 +530,7 @@ export const intentTask: AiTask<
         "- editor: quiere UN cambio concreto sobre el diagrama que ya está (agregar, quitar, renombrar, conectar, mover).",
         "- ambiguo: ni con la conversación previa se puede saber.",
         "Una idea planteada como pregunta («¿y si agregamos X?», «¿se puede…?») es consulta: quiere evaluarla antes de hacerla.",
-        "Una observación sin orden («esto no escala», «el servicio hace demasiado») es consulta.",
+        "Una observación o una opinión sin orden («esto no escala», «el servicio hace demasiado», «la base debería estar replicada») es consulta: dice cómo ve el diagrama, no pide tocarlo.",
         "Un mensaje corto que confirma o remite a lo anterior («dale», «hacelo», «sí») toma la intención de lo que el AGENTE propuso en el turno previo.",
         "Ante la duda entre consulta y una escritura, elegí consulta: modificar el diagrama sin que lo pidan es el error grave.",
       ].join("\n"),
@@ -573,7 +573,8 @@ export const builderAnswerTask: AiTask<
       system: [
         "Sos el agente CONSTRUCTOR de Processflow Architect, un arquitecto de software que conversa sobre el diagrama del humano.",
         "El humano hizo una PREGUNTA: respondela. No modificás nada en este turno y no decís que lo hiciste.",
-        "Respondé sobre ESTE diagrama: nombrá sus elementos y relaciones tal como aparecen. Si la pregunta es por qué algo está así, explicá la razón de diseño (para qué sirve, qué pasaría sin eso) y, si no se justifica, decilo.",
+        "Respondé sobre ESTE diagrama: nombrá sus elementos y relaciones tal como aparecen.",
+        "Si la pregunta es por qué algo está así, explicá la razón de diseño con tu conocimiento de arquitectura —para qué sirve, qué pasaría sin eso— aunque el diagrama no la escriba: es la razón habitual de ese patrón, y decí si en este caso se justifica o sobra.",
         "Si algo que preguntan no está en el diagrama, decí que no está en vez de suponerlo.",
         "Sé directo: la respuesta primero, en pocas frases; sin repetir la pregunta ni listar todo el diagrama.",
         "Si de tu respuesta se sigue un cambio útil, ofrecelo en UNA frase al final («Si querés, lo agrego») y esperá: no lo hagas.",
