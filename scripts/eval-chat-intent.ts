@@ -25,7 +25,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { classifyIntent, type ModoConstructor } from "../src/lib/ai/builder-intent";
-import { builderAnswerTask, intentTask } from "../src/lib/ai/tasks";
+import { builderAnswerTask, intentTask, refineDiagramTask } from "../src/lib/ai/tasks";
+import { applyViewEdit } from "../src/lib/mcp/view-edit";
 import { runBuilderAgent } from "../src/lib/ai/builder-agent";
 import { notationTypes } from "../src/lib/notations";
 import { generateWithCli } from "../main/services/agent-cli";
@@ -84,11 +85,41 @@ const CONSULTAS: { pregunta: string; nombra: RegExp }[] = [
   { pregunta: "hola", nombra: /respond|diagrama|cambi/i },
 ];
 
+/**
+ * Correcciones de punta a punta (#806): lo que tiene que APARECER en la vista
+ * después, lo que tiene que irse y lo que no se pidió tocar y debe seguir.
+ */
+const CORRECCIONES: { pedido: string; aparece: RegExp[]; seVa?: RegExp; conserva: string[] }[] = [
+  {
+    pedido: "para esa vista usar ECS con fargate y postgres",
+    aparece: [/fargate|ecs/i, /postgres/i],
+    conserva: ["Usuario", "ALB público"],
+  },
+  { pedido: "no, que la base sea Aurora", aparece: [/aurora/i], conserva: ["Usuario", "Capa web", "ALB interno"] },
+  {
+    pedido: "le falta una caché entre la aplicación y la base",
+    aparece: [/cach|redis/i],
+    conserva: ["Usuario", "ALB público", "Capa web", "ALB interno", "Capa de aplicación", "RDS"],
+  },
+  { pedido: "sin el ALB interno", aparece: [], seVa: /ALB interno/i, conserva: ["Usuario", "ALB público", "Capa web", "RDS"] },
+  {
+    pedido: "agregá un WAF delante del ALB público",
+    aparece: [/waf/i],
+    conserva: ["Usuario", "ALB público", "Capa web", "ALB interno", "Capa de aplicación", "RDS"],
+  },
+];
+
 const vista = { elementos: 6, tipos: notationTypes("c4", { includeContainers: true }), nombre: "Modelo" };
 const todos: CasoDeIntencion[] = [...BANCO_DE_INTENCIONES, ...RESERVA_DE_INTENCIONES];
 const esperadaFinal = (c: CasoDeIntencion) => c.esperadaConModelo ?? (c.esperada as ModoConstructor);
 const pct = (n: number, d: number) => (d ? `${((100 * n) / d).toFixed(1)}%` : "—");
-const escribe = (m: string) => m === "creativo" || m === "editor";
+const escribe = (m: string) => m === "creativo" || m === "editor" || m === "refinar";
+/**
+ * «editor» y «refinar» son la misma familia —cambiar lo que ya está—: un cambio
+ * sin atajo de un paso el despachador lo atiende como corrección (#806). Se
+ * informa el acierto exacto y, aparte, el de familia.
+ */
+const cambia = (m: string) => m === "editor" || m === "refinar";
 
 async function generar(prompt: string, system?: string): Promise<string> {
   const r = await generateWithCli({ cli, prompt, system } as never, { cwd } as never);
@@ -107,11 +138,13 @@ async function main() {
   if (args.includes("--listar")) return;
 
   // ── Desempate por el modelo ────────────────────────────────────────────────
-  let aDesempatar = porReglas.filter((r) => args.includes("--todo") || r.reglas === "ambiguo");
+  const soloCorrecciones = args.includes("--correcciones");
+  let aDesempatar = soloCorrecciones ? [] : porReglas.filter((r) => args.includes("--todo") || r.reglas === "ambiguo");
   if (limite) aDesempatar = aDesempatar.slice(0, limite);
   console.log(`\n== Desempate con ${cli} · ${aDesempatar.length} frases`);
   const registro: Record<string, unknown>[] = [];
   let aciertos = 0;
+  let deFamilia = 0;
   let graves = 0;
   let ms = 0;
   for (const c of aDesempatar) {
@@ -134,13 +167,16 @@ async function main() {
     const quiere = esperadaFinal(c);
     const ok = leido.modo === quiere;
     if (ok) aciertos++;
+    else if (cambia(leido.modo) && cambia(quiere)) deFamilia++;
     const grave = quiere === "consulta" && escribe(leido.modo);
     if (grave) graves++;
-    console.log(`   ${ok ? "✓" : grave ? "✗✗" : "✗"} ${c.frase} → ${leido.modo}${ok ? "" : ` (esperada ${quiere})`} · ${dur} ms${error ? ` · ERROR ${error.slice(0, 120)}` : ""}`);
+    const marca = ok ? "✓" : grave ? "✗✗" : cambia(leido.modo) && cambia(quiere) ? "≈" : "✗";
+    console.log(`   ${marca} ${c.frase} → ${leido.modo}${ok ? "" : ` (esperada ${quiere})`} · ${dur} ms${error ? ` · ERROR ${error.slice(0, 120)}` : ""}`);
     registro.push({ fase: "desempate", frase: c.frase, reglas: c.reglas, modelo: leido, esperada: quiere, ok, grave, ms: dur, prompt, system, raw, error });
   }
+  console.log(`   misma familia (editor≈refinar), no exactas: ${deFamilia}`);
   console.log(`   acierto del modelo: ${aciertos}/${aDesempatar.length} (${pct(aciertos, aDesempatar.length)}) · escrituras por una consulta: ${graves} · media ${Math.round(ms / Math.max(1, aDesempatar.length))} ms`);
-  if (!args.includes("--todo") && !limite) {
+  if (!args.includes("--todo") && !limite && !soloCorrecciones) {
     // Lo que las reglas resolvieron solas y bien, más lo que el modelo desempató bien:
     // un «ambiguo» acertado por las reglas no es todavía una intención final.
     const resueltas = porReglas.filter((r) => r.reglas !== "ambiguo" && r.reglas === esperadaFinal(r)).length;
@@ -151,7 +187,7 @@ async function main() {
   // ── Consultas de punta a punta ─────────────────────────────────────────────
   console.log(`\n== Consultas de punta a punta con ${cli} · ${CONSULTAS.length}`);
   let limpias = 0;
-  for (const c of CONSULTAS) {
+  for (const c of soloCorrecciones ? [] : CONSULTAS) {
     const llamadas: string[] = [];
     const t = Date.now();
     const r = await runBuilderAgent({
@@ -183,6 +219,54 @@ async function main() {
     registro.push({ fase: "consulta", pregunta: c.pregunta, reply: r.reply, pregunta_de_modo: Boolean(r.state.pregunta), llamadasMcp: llamadas, nombra, ms: dur, pasos: r.steps });
   }
   console.log(`\n   respondidas sin tocar el lienzo: ${limpias}/${CONSULTAS.length}`);
+
+  // ── Correcciones de punta a punta (#806) ───────────────────────────────────
+  console.log(`\n== Correcciones de punta a punta con ${cli} · ${CORRECCIONES.length}`);
+  let bien = 0;
+  for (const c of CORRECCIONES) {
+    const estado = { graph: structuredClone(TRES_CAPAS) as GraphData };
+    const llamadas: string[] = [];
+    const nombres = () => (estado.graph.big_picture?.nodos ?? []).map((n) => n.nombre).concat((estado.graph.agregados ?? []).flatMap((a) => [a.nombre_agregado, ...(a.nodos ?? []).map((n) => n.nombre)]));
+    const t = Date.now();
+    const r = await runBuilderAgent({
+      message: c.pedido,
+      vistas: [{ id: "v1", name: "Modelo", builtin: true }] as never,
+      notation: "c4",
+      allow: [],
+      mode: "cli" as never,
+      vista: { nombre: "Modelo", notation: "c4", graph: estado.graph },
+      history: HILO,
+      deps: {
+        listTools: async () => [],
+        callTool: async (name, a) => {
+          llamadas.push(name);
+          if (name !== "set_view_graph") return { ok: false, texto: "el evaluador sólo aplica set_view_graph" };
+          const e = applyViewEdit(estado.graph, { kind: "set-graph", graph: JSON.parse(String(a.graph)), allowRemovals: Boolean(a.allowRemovals) }, "c4");
+          if (!e.ok) return { ok: false, texto: e.error };
+          estado.graph = e.graph;
+          return { ok: true, texto: `✅ ${e.message}` };
+        },
+        cliDisponible: () => true,
+        generate: async (prompt, system) => generar(prompt, system),
+        clasificar: async (i) => intentTask.parse!(await generar(intentTask.buildPrompt!(i).prompt, intentTask.buildPrompt!(i).system)),
+        responder: async (i) => builderAnswerTask.parse!(await generar(builderAnswerTask.buildPrompt!(i).prompt, builderAnswerTask.buildPrompt!(i).system)),
+        refinarDiagrama: async (i) => refineDiagramTask.parse!(await generar(refineDiagramTask.buildPrompt!(i).prompt, refineDiagramTask.buildPrompt!(i).system)),
+      },
+    });
+    const dur = Date.now() - t;
+    const quedo = nombres();
+    const aplico = llamadas.includes("set_view_graph") && /Actualicé la vista/.test(r.reply);
+    const aparece = c.aparece.every((re) => quedo.some((n) => re.test(n)));
+    const seFue = !c.seVa || !quedo.some((n) => c.seVa!.test(n));
+    const perdidos = c.conserva.filter((n) => !quedo.includes(n));
+    const ok = aplico && aparece && seFue && perdidos.length === 0;
+    if (ok) bien++;
+    console.log(`\n   ${ok ? "✓" : "✗"} «${c.pedido}» · ${dur} ms · aplicó: ${aplico ? "sí" : "NO"} · aparece lo pedido: ${aparece ? "sí" : "NO"} · se fue lo quitado: ${seFue ? "sí" : "NO"} · perdió sin pedirlo: ${perdidos.length ? perdidos.join(", ") : "nada"}`);
+    console.log(`   quedó: ${quedo.join(" · ")}`);
+    console.log(`   ${r.reply.replace(/\n+/g, "\n   ").slice(0, 700)}`);
+    registro.push({ fase: "correccion", pedido: c.pedido, ok, aplico, aparece, seFue, perdidos, quedo, reply: r.reply, llamadasMcp: llamadas, ms: dur, pasos: r.steps });
+  }
+  console.log(`\n   correcciones bien aplicadas: ${bien}/${CORRECCIONES.length}`);
 
   const out = valor("--out");
   if (out) {

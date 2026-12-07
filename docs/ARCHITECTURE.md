@@ -115,7 +115,20 @@ componente / hook (useAi)
     más una reserva que no se afina; en el gate exigen cero preguntas clasificadas como
     escritura (y cero pedidos contestados como charla) y un piso de acierto exacto.
     `npm run eval:intent -- --cli codex` mide en vivo, fuera del gate, el desempate del
-    modelo y consultas de punta a punta.
+    modelo, consultas de punta a punta y correcciones de punta a punta (`--correcciones`
+    corre sólo esas).
+    La quinta intención es `refinar` (#806): **retroalimentación sobre lo que ya está
+    dibujado** —«para esa vista usar ECS con Fargate y Postgres», «mejor con Aurora», «no,
+    que la base sea…»—. La `AiTask` `refine-diagram` recibe el diagrama actual en Mermaid,
+    el hilo y la corrección, y devuelve la vista completa ya corregida conservando lo que no
+    se tocó. Se aplica directo (lo decidió el humano: ida y vuelta rápida), la respuesta
+    cuenta qué se agregó y qué se quitó, y la corrida ofrece «Deshacer». Un cambio del modo
+    `editor` que no es una operación de un paso («cambiá la base a Postgres», «agregá una
+    caché entre A y B») también se atiende así, en vez de caer al bucle de herramientas;
+    borrar no: lo destructivo sigue por el camino que confirma. Y si en ese bucle el modelo
+    contesta que «no tiene las herramientas» —un CLI agéntico las busca entre las suyas—,
+    se le explica una vez que las ejecuta la app y, si insiste, la corrida termina diciendo
+    qué pasó: nunca llega al humano como una pregunta con botones.
   - `builder-creative.ts` resuelve «hacéme un diagrama de X» en **una** inferencia: le
     muestra al modelo lo que ya hay en **Mermaid**, recibe el Mermaid completo y lo
     convierte con `fromMermaid`. Un solo reintento con los hallazgos; nunca publica un

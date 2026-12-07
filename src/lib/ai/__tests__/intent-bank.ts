@@ -10,6 +10,8 @@
  *  - `consulta`: quiere una respuesta. No se toca el lienzo.
  *  - `creativo`: quiere un diagrama entero.
  *  - `editor`:   quiere UN cambio sobre lo que ya está.
+ *  - `refinar`:  corrige o mejora lo que ya está dibujado, diciendo cómo tiene
+ *                que quedar; la vista se rehace con eso (#806).
  *  - `ambiguo`:  la frase sola no alcanza; las reglas NO deben adivinar. Con un
  *                modelo capaz lo desempata el modelo (`esperadaConModelo`).
  *
@@ -17,7 +19,7 @@
  * si la etiqueta estaba mal, se corrige en un commit aparte que lo diga (§P2).
  */
 
-export type IntencionEsperada = "consulta" | "creativo" | "editor" | "ambiguo";
+export type IntencionEsperada = "consulta" | "creativo" | "editor" | "refinar" | "ambiguo";
 
 export interface CasoDeIntencion {
   frase: string;
@@ -29,6 +31,7 @@ export interface CasoDeIntencion {
 const consulta = (frase: string): CasoDeIntencion => ({ frase, esperada: "consulta" });
 const creativo = (frase: string): CasoDeIntencion => ({ frase, esperada: "creativo" });
 const editor = (frase: string): CasoDeIntencion => ({ frase, esperada: "editor" });
+const refinar = (frase: string): CasoDeIntencion => ({ frase, esperada: "refinar" });
 const ambiguo = (frase: string, esperadaConModelo: CasoDeIntencion["esperadaConModelo"]): CasoDeIntencion => ({
   frase,
   esperada: "ambiguo",
@@ -188,6 +191,43 @@ export const BANCO_DE_INTENCIONES: CasoDeIntencion[] = [
   ambiguo("otra vez", "consulta"),
   ambiguo("dale, hacelo", "editor"),
   ambiguo("agregá un WAF, ¿puede ser?", "editor"),
+
+  // ── Retroalimentación sobre lo dibujado (#806) ─────────────────────────────
+  // El caso real: terminaba en «No tengo disponibles las herramientas de Processflow».
+  refinar("para esa vista usar ECS con fargate y postgres"),
+  refinar("mejor con postgres"),
+  refinar("no, que la base sea postgres"),
+  refinar("prefiero aurora"),
+  refinar("usá fargate en vez de ec2"),
+  refinar("¿podés usar postgres?"),
+  refinar("simplificalo"),
+  refinar("con postgres"),
+  refinar("pasar a serverless"),
+  refinar("que tenga dos zonas de disponibilidad"),
+  refinar("sin el alb interno"),
+  refinar("en este diagrama usá kubernetes"),
+  refinar("usar DynamoDB en lugar de RDS"),
+  refinar("migrá la base a Aurora"),
+  refinar("que use colas en vez de llamadas directas"),
+  refinar("prefiero que sea serverless"),
+  refinar("en vez de EC2, lambdas"),
+  refinar("utilizá Redis para la sesión"),
+  refinar("para este modelo usar eventos en lugar de llamadas síncronas"),
+  refinar("mejoralo"),
+  refinar("optimizá el diseño para alta disponibilidad"),
+  refinar("que quede en una sola región"),
+  refinar("por favor usá postgres"),
+  refinar("no, mejor con SQS"),
+  refinar("adaptalo a GCP"),
+  refinar("pasalo a microservicios"),
+  // Lo que la frase sola no decide: un deseo sin instrucción, o una preferencia
+  // en forma de pregunta. Con el hilo a la vista lo desempata el modelo.
+  ambiguo("le falta una caché", "refinar"),
+  ambiguo("necesito alta disponibilidad", "refinar"),
+  ambiguo("¿y con Postgres?", "refinar"),
+  ambiguo("¿mejor con Aurora?", "refinar"),
+  ambiguo("otra opción con kubernetes", "refinar"),
+  ambiguo("demasiado acoplado, algo con colas", "refinar"),
 ];
 
 /**
@@ -231,4 +271,15 @@ export const RESERVA_DE_INTENCIONES: CasoDeIntencion[] = [
   ambiguo("¿le agregamos monitoreo?", "consulta"),
   ambiguo("más simple", "creativo"),
   ambiguo("la capa de datos está muy sola", "consulta"),
+  // Retroalimentación (#806), escrita sin mirarla contra el clasificador.
+  refinar("usemos Aurora Serverless"),
+  refinar("para esta propuesta, mejor contenedores que máquinas virtuales"),
+  refinar("que la capa web corra en Fargate"),
+  refinar("prefiero una sola base de datos"),
+  refinar("sin NAT gateway"),
+  refinar("migrar todo a Azure"),
+  refinar("en lugar del ALB interno, un service mesh"),
+  refinar("replanteá la capa de datos con CQRS"),
+  ambiguo("muy complejo, algo más liviano", "refinar"),
+  ambiguo("faltaría un CDN adelante", "refinar"),
 ];

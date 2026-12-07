@@ -518,7 +518,7 @@ export const intentTask: AiTask<
           : "",
         previo ? `CONVERSACIÓN PREVIA:\n${previo}` : "",
         `MENSAJE DEL HUMANO: ${i.mensaje}`,
-        'Respondé SÓLO con JSON: {"intencion":"consulta|creativo|editor|ambiguo","motivo":"<una frase>"}',
+        'Respondé SÓLO con JSON: {"intencion":"consulta|creativo|editor|refinar|ambiguo","motivo":"<una frase>"}',
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -528,9 +528,12 @@ export const intentTask: AiTask<
         "- consulta: el humano quiere una RESPUESTA en texto (pregunta, pide explicar, opinar, comparar, evaluar una idea, o conversa). El diagrama NO se modifica.",
         "- creativo: quiere que se dibuje o rehaga un diagrama ENTERO.",
         "- editor: quiere UN cambio concreto sobre el diagrama que ya está (agregar, quitar, renombrar, conectar, mover).",
+        "- refinar: da una corrección, una preferencia o una mejora sobre el diagrama que YA está, para que se rehaga con eso («usar Fargate y Postgres», «mejor con Aurora», «no, que sea serverless», «le falta una caché», «me gustaría tener un WAF», «separá lectura y escritura»). Dice cómo tiene que QUEDAR.",
         "- ambiguo: ni con la conversación previa se puede saber.",
         "Una idea planteada como pregunta («¿y si agregamos X?», «¿se puede…?») es consulta: quiere evaluarla antes de hacerla.",
         "Una observación o una opinión sin orden («esto no escala», «el servicio hace demasiado», «la base debería estar replicada») es consulta: dice cómo ve el diagrama, no pide tocarlo.",
+        "Si el AGENTE acaba de proponer o dibujar algo y el humano contesta corrigiéndolo («no, con X», «mejor Y», «así no»), es refinar.",
+        "Entre editor y refinar: si nombra UNA pieza y UNA operación, editor; si cambia una tecnología, un criterio o varias cosas a la vez, refinar.",
         "Un mensaje corto que confirma o remite a lo anterior («dale», «hacelo», «sí») toma la intención de lo que el AGENTE propuso en el turno previo.",
         "Ante la duda entre consulta y una escritura, elegí consulta: modificar el diagrama sin que lo pidan es el error grave.",
       ].join("\n"),
@@ -740,6 +743,79 @@ export const creativeDiagramTask: AiTask<
     const inicio = texto.search(/^\s*(flowchart|graph)\b/im);
     return inicio >= 0 ? texto.slice(inicio).trim() : "";
   },
+};
+
+/** Turnos previos que acompañan a una corrección: el hilo que explica a qué responde. */
+export const REFINE_MAX_TURNOS = 6;
+
+/**
+ * REFINAR la vista abierta (#806): el humano corrige o mejora lo que ya está
+ * dibujado —«para esa vista usar ECS con Fargate y Postgres», «mejor con
+ * Aurora»— y una inferencia devuelve el diagrama COMPLETO ya corregido, en la
+ * misma convención Mermaid del modo creativo.
+ *
+ * Es una tarea aparte de `creative-diagram` porque la consigna es la opuesta:
+ * allá se propone; acá se CONSERVA todo lo que la corrección no toca, con su
+ * nombre y su tipo, para que cada caja se reconozca como la misma y no pierda su
+ * posición. Lleva la conversación: «no, mejor con X» sólo se entiende con lo que
+ * se dijo antes. `heavy` y `structured`, como el resto del constructor (#666).
+ */
+export const refineDiagramTask: AiTask<
+  {
+    /** La corrección o mejora, como la escribió el humano. */
+    correccion: string;
+    /** El diagrama actual de la vista, en Mermaid. */
+    existente: string;
+    notation?: string;
+    historial?: { role: string; content: string }[];
+    /** Hallazgos del intento anterior, para el ÚNICO reintento. */
+    hallazgos?: string[];
+  },
+  string
+> = {
+  id: "refine-diagram",
+  tier: "heavy",
+  structured: true,
+  buildPrompt: (i) => {
+    const tipos = notationTypes(i.notation, { includeContainers: true });
+    const contenedores = tipos.filter((t) => !notationTypes(i.notation).includes(t));
+    const previo = turnosRecientes(i.historial, REFINE_MAX_TURNOS, 600);
+    return {
+      prompt: [
+        previo ? `CONVERSACIÓN PREVIA:\n${previo}` : "",
+        `CORRECCIÓN DEL HUMANO: ${i.correccion}`,
+        `DIAGRAMA ACTUAL (Mermaid):\n\`\`\`mermaid\n${i.existente}\n\`\`\``,
+        [
+          "QUÉ HACER:",
+          "- Devolvé el diagrama COMPLETO ya corregido, no sólo lo que cambia.",
+          "- Aplicá lo que pide la corrección. Lo que la corrección no toca queda IGUAL: mismo nombre, mismo tipo, mismas relaciones.",
+          "- Si reemplaza una tecnología o un componente, cambiá las cajas afectadas y reconectá sus relaciones para que nada quede suelto.",
+          "- No agregues ni quites nada que la corrección no pida.",
+        ].join("\n"),
+        `TIPOS VÁLIDOS de la notación ${getNotation(i.notation).label}: ${tipos.join(", ")}.`,
+        contenedores.length ? `De esos, agrupan a otros (van como subgraph): ${contenedores.join(", ")}.` : "",
+        [
+          "CONVENCIÓN (obligatoria):",
+          "- Respondé UN bloque ```mermaid con un `flowchart LR`, y nada más.",
+          '- Cada caja lleva su tipo en la etiqueta: id["Nombre<br><i>Tipo</i>"].',
+          '- Un contenedor es un subgraph con la misma etiqueta: subgraph id["Nombre<br><i>Tipo</i>"] … end.',
+          "- El tipo tiene que ser UNO de la lista de arriba, escrito igual.",
+          "- Las relaciones van con --> y su etiqueta: a -->|\"hace algo\"| b.",
+          "- No pongas posiciones, colores ni classDef: la geometría la pone la app.",
+        ].join("\n"),
+        i.hallazgos?.length
+          ? `EL INTENTO ANTERIOR TUVO ESTOS PROBLEMAS (corregilos):\n${i.hallazgos.map((h) => `- ${h}`).join("\n")}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      system:
+        "Sos un arquitecto que corrige un diagrama existente en Mermaid según la retroalimentación del humano. " +
+        "No tenés herramientas ni hace falta: tu única salida es el bloque ```mermaid con el diagrama corregido, sin explicaciones.",
+    };
+  },
+  // Misma envoltura tolerada que en el modo creativo: lo que importa es el flowchart.
+  parse: (raw) => creativeDiagramTask.parse!(raw),
 };
 
 /**
