@@ -354,7 +354,10 @@ export async function runCreative(
     }
     const r = await deps.aplicar(graph, nombre, { quita: cambios.quitados.length + cambios.relacionesQuitadas.length > 0 });
     if (!r.ok) return { kind: "error", reply: `No pude aplicar la corrección: ${r.texto}`, hallazgos };
-    const revisar = [...hallazgos, ...porRevisar(model)];
+    // Sólo los problemas de ESTA corrección. Las notas de calidad del diagrama
+    // entero («sin descripción», «ocurre sin causa») ya estaban antes: repetirlas
+    // en cada ida y vuelta tapa lo único que el humano quiere leer, qué cambió.
+    const revisar = hallazgos;
     return {
       kind: "listo",
       graph,
