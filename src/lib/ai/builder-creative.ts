@@ -25,6 +25,7 @@ import { fromGraphData, toGraphData, validate, type DiagramModel } from "../mcp/
 import { qualityFindings, MAX_NODES } from "../mcp/quality";
 import { isContainerType } from "../mcp/catalog";
 import { plano } from "../mcp/tipo-notacion";
+import { loQueSePierde } from "../mcp/view-edit";
 import type { Destino } from "./builder-intent";
 
 export interface CreativeDeps {
@@ -35,8 +36,19 @@ export interface CreativeDeps {
     notation?: string;
     hallazgos?: string[];
   }) => Promise<string>;
-  /** Deja el grafo en una vista que ya existe (`set_view_graph`). */
-  aplicar: (graph: GraphData, vista: string) => Promise<{ ok: boolean; texto: string }>;
+  /** Pide el diagrama CORREGIDO (la `AiTask` `refine-diagram`). Sin esto no hay modo refinar. */
+  refinar?: (input: {
+    correccion: string;
+    existente: string;
+    notation?: string;
+    historial?: { role: string; content: string }[];
+    hallazgos?: string[];
+  }) => Promise<string>;
+  /**
+   * Deja el grafo en una vista que ya existe (`set_view_graph`). `quita` avisa que
+   * la propuesta saca cosas a propósito (una corrección que reemplaza piezas).
+   */
+  aplicar: (graph: GraphData, vista: string, opts?: { quita?: boolean }) => Promise<{ ok: boolean; texto: string }>;
   /** Abre una pestaña NUEVA con el grafo (`export_as_view`). Sin esto, no hay destino `nueva`. */
   crear?: (nombre: string, graph: GraphData) => Promise<{ ok: boolean; texto: string }>;
   /** Comprobación contra la app para el cierre (opcional). */
@@ -57,13 +69,67 @@ export interface CreativeInput {
   destino?: Destino;
   /** true → el humano ya aceptó que se pise el contenido de la vista. */
   confirmado?: boolean;
+  /**
+   * Retroalimentación sobre lo dibujado (#806): `pedido` es la corrección y la
+   * vista se rehace a partir de lo que tiene. Se aplica directo —lo decidió el
+   * humano: ida y vuelta rápida, con «Deshacer»— y el cierre dice qué cambió.
+   */
+  refinar?: { historial?: { role: string; content: string }[] };
 }
 
 /** `vista` es dónde quedó (o quedaría) la propuesta: el cierre y la confirmación la nombran. */
 export type CreativeResult =
-  | { kind: "listo"; graph: GraphData; reply: string; hallazgos: string[]; vista: string; nueva: boolean }
+  | {
+      kind: "listo";
+      graph: GraphData;
+      reply: string;
+      hallazgos: string[];
+      vista: string;
+      nueva: boolean;
+      /** Sólo en una corrección (#806): lo que cambió respecto de lo que había. */
+      cambios?: CambiosDeVista;
+    }
   | { kind: "confirmar"; texto: string; graph: GraphData; hallazgos: string[]; vista: string }
   | { kind: "error"; reply: string; hallazgos: string[] };
+
+/** Lo que una corrección dejó distinto, por NOMBRE (los ids cambian en la vuelta por Mermaid). */
+export interface CambiosDeVista {
+  agregados: string[];
+  quitados: string[];
+  relacionesNuevas: string[];
+  relacionesQuitadas: string[];
+}
+
+/** Compara dos estados de la vista. Renombrar una caja se ve como quitar una y agregar otra. */
+export function cambiosDeVista(antes: GraphData, despues: GraphData): CambiosDeVista {
+  const perdido = loQueSePierde(antes, despues);
+  const ganado = loQueSePierde(despues, antes);
+  return {
+    agregados: ganado.elementos,
+    quitados: perdido.elementos,
+    relacionesNuevas: ganado.relaciones,
+    relacionesQuitadas: perdido.relaciones,
+  };
+}
+
+/** ¿La corrección no movió nada? */
+export const sinCambios = (c: CambiosDeVista) =>
+  !c.agregados.length && !c.quitados.length && !c.relacionesNuevas.length && !c.relacionesQuitadas.length;
+
+/** El cierre de una corrección: qué cambió, en criollo y sin inflar. */
+export function resumenDeCambios(c: CambiosDeVista, vista: string): string {
+  const lista = (xs: string[]) => xs.slice(0, 8).map((x) => `"${x}"`).join(", ") + (xs.length > 8 ? ` y ${xs.length - 8} más` : "");
+  const flechas = (xs: string[]) => xs.slice(0, 6).join("; ") + (xs.length > 6 ? ` y ${xs.length - 6} más` : "");
+  return [
+    `Actualicé la vista "${vista}" con tu corrección.`,
+    c.agregados.length ? `- Agregué: ${lista(c.agregados)}.` : "",
+    c.quitados.length ? `- Quité: ${lista(c.quitados)}.` : "",
+    c.relacionesNuevas.length ? `- Relaciones nuevas: ${flechas(c.relacionesNuevas)}.` : "",
+    c.relacionesQuitadas.length ? `- Relaciones que ya no están: ${flechas(c.relacionesQuitadas)}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 /** Cuántos elementos tiene hoy la vista (contenedores incluidos). */
 export function cuantosElementos(graph: GraphData | null | undefined): number {
@@ -187,6 +253,8 @@ export async function runCreative(
   // Lo que hay en la activa sólo es contexto si la propuesta va AHÍ: para una
   // pestaña nueva u otra vista, mostrárselo empuja al modelo a extenderlo.
   const existente = nueva || otra ? undefined : contextoMermaid(input.vista);
+  // Refinar es sobre la vista abierta y con algo dibujado; si no, es una propuesta común.
+  const corrige = Boolean(input.refinar && existente && deps.refinar && cuantosElementos(input.vista.graph));
   let hallazgos: string[] = [];
   let model: DiagramModel | null = null;
   let aviso: string | undefined;
@@ -194,12 +262,20 @@ export async function runCreative(
   for (let intento = 0; intento < 2; intento++) {
     let mermaid: string;
     try {
-      mermaid = await deps.generar({
-        pedido: input.pedido,
-        existente,
-        notation: input.vista.notation,
-        ...(intento ? { hallazgos } : {}),
-      });
+      mermaid = corrige
+        ? await deps.refinar!({
+            correccion: input.pedido,
+            existente: existente!,
+            notation: input.vista.notation,
+            historial: input.refinar?.historial,
+            ...(intento ? { hallazgos } : {}),
+          })
+        : await deps.generar({
+            pedido: input.pedido,
+            existente,
+            notation: input.vista.notation,
+            ...(intento ? { hallazgos } : {}),
+          });
     } catch (e: any) {
       return { kind: "error", reply: `No pude pensar el diagrama: ${e?.message ?? e}`, hallazgos };
     }
@@ -261,6 +337,45 @@ export async function runCreative(
   ]
     .filter(Boolean)
     .join("\n\n");
+
+  // Una corrección se aplica directo (#806): el humano ya dijo qué quiere y el
+  // respaldo de la corrida ofrece «Deshacer». Lo que sí se le debe es la cuenta
+  // exacta de lo que cambió —y no tocar nada si la corrección no movió nada—.
+  if (corrige) {
+    const cambios = cambiosDeVista(input.vista.graph!, graph);
+    if (sinCambios(cambios)) {
+      return {
+        kind: "error",
+        reply:
+          "Leí tu corrección pero el diagrama me quedó igual al que ya está, así que no toqué la vista. " +
+          "Decime qué pieza cambiar o con qué reemplazarla.",
+        hallazgos,
+      };
+    }
+    const r = await deps.aplicar(graph, nombre, { quita: cambios.quitados.length + cambios.relacionesQuitadas.length > 0 });
+    if (!r.ok) return { kind: "error", reply: `No pude aplicar la corrección: ${r.texto}`, hallazgos };
+    // Sólo los problemas de ESTA corrección. Las notas de calidad del diagrama
+    // entero («sin descripción», «ocurre sin causa») ya estaban antes: repetirlas
+    // en cada ida y vuelta tapa lo único que el humano quiere leer, qué cambió.
+    const revisar = hallazgos;
+    return {
+      kind: "listo",
+      graph,
+      reply: [
+        resumenDeCambios(cambios, nombre),
+        aviso,
+        notaLimpieza,
+        revisar.length ? `Quedó por revisar:\n${revisar.map((h) => `- ${h}`).join("\n")}` : "",
+        await deps.verificar?.(),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      hallazgos,
+      vista: nombre,
+      nueva: false,
+      cambios,
+    };
+  }
 
   // Pisar lo que el humano tiene dibujado lo decide el humano (§P10, FR-012). Una
   // pestaña nueva no pisa nada, así que no se pregunta (#431). Otra vista nombrada

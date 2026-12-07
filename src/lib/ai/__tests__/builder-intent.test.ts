@@ -127,6 +127,9 @@ describe("parseIntencion", () => {
 describe("opcionesDeModo", () => {
   it("la primera salida es la que no toca el lienzo", () => {
     expect(opcionesDeModo().map((o) => o.id)).toEqual(["consulta", "creativo", "editor"]);
+    // Con algo dibujado se suma ajustar la vista con lo dicho (#806).
+    expect(opcionesDeModo(true).map((o) => o.id)).toEqual(["consulta", "refinar", "creativo", "editor"]);
+    expect(parseIntencion('{"intencion":"refinar","motivo":"corrige la base"}').modo).toBe("refinar");
   });
 });
 

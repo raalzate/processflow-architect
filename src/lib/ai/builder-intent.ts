@@ -11,6 +11,10 @@
  *    los argumentos con consultas deterministas y llama UNA herramienta.
  *  - `consulta`: «¿para qué dos ALB?», «explicame el diagrama», «hola». Quiere
  *    una RESPUESTA: se contesta conversando y el lienzo no se toca (#800).
+ *  - `refinar`: «para esa vista usar ECS con Fargate», «mejor con Postgres»,
+ *    «no, que la base sea Aurora». Retroalimentación sobre lo que YA está
+ *    dibujado: la vista se rehace a partir del diagrama actual, la conversación
+ *    y la corrección, conservando lo que no se pidió cambiar (#806).
  *  - `ambiguo`: la frase sola no alcanza («¿y si agregamos una caché?», «el
  *    servicio hace demasiadas cosas»). Las reglas NO adivinan: lo desempata el
  *    modelo (`intentTask`) y, si tampoco decide, se pregunta con opciones.
@@ -25,7 +29,7 @@
 
 import { plano } from "../mcp/tipo-notacion";
 
-export type ModoConstructor = "creativo" | "editor" | "consulta" | "ambiguo";
+export type ModoConstructor = "creativo" | "editor" | "consulta" | "refinar" | "ambiguo";
 
 /** Qué quiere hacerse con el modelo (sólo tiene sentido en modo editor). */
 export type AccionEditor = "crear" | "modificar" | "reemplazar" | "eliminar";
@@ -144,6 +148,26 @@ function tipoDelPedido(mensaje: string, tipos: string[] | undefined): string | u
     .find((t) => contiene(texto, [plano(t)]));
 }
 
+/**
+ * Verbos de RETROALIMENTACIÓN (#806): no nombran una pieza ni piden un diagrama
+ * nuevo; dicen con qué rehacer lo que hay («usá Postgres», «migrá a Fargate»,
+ * «simplificalo»). Van como palabras enteras y no como raíces: «us» también
+ * abre «usuario», y «pas», «paso».
+ */
+const REFINAR_VERBO =
+  /^(usa|usar|use|usemos|usen|utiliza|utilizar|utilice|utilicemos|migra|migrar|migremos|migralo|migrala|pasa|pasar|pasemos|pasalo|pasala|adapta|adaptar|adaptalo|adaptala|mejora|mejorar|mejoralo|mejorala|simplifica|simplificar|simplificalo|simplificala|optimiza|optimizar|optimizalo|optimizala|rehace|rehacer|rehacelo|rehacela|refina|refinar|refinalo|refinala|replantea|replantear|replantealo)$/;
+const esRefinar = (palabra: string | undefined) => !!palabra && REFINAR_VERBO.test(palabra);
+
+/** «para esa vista…», «en este diagrama…»: enmarca el pedido en lo que ya está abierto. */
+const MARCO_VISTA =
+  /^(para|en|sobre)\s+(esa|esta|ese|este)\s+(vista|pestana|diagrama|modelo|diseno|arquitectura|propuesta)\b[\s,:]*/;
+
+/** Preferencia dicha como instrucción: «prefiero Aurora», «con Postgres», «en vez de RDS, Dynamo». */
+const PREFERENCIA = /^(prefiero|preferiria|preferimos|con|sin|en\s+vez\s+de|en\s+lugar\s+de)\s+\S/;
+
+/** «que la base sea Postgres», «que use Fargate»: un deseo en subjuntivo, no una pregunta. */
+const DESEO = /^que\s+(.+\s)?(sea|sean|use|usen|tenga|tengan|vaya|vayan|quede|queden|este|esten|corra|corran|pase|pasen)\b/;
+
 /** Todas las raíces que piden trabajo sobre el lienzo. */
 const ACCION = [...CREATIVO, ...EDITOR.flatMap((e) => e.verbos)];
 const esAccion = (palabra: string | undefined) => !!palabra && ACCION.some((r) => palabra.startsWith(r));
@@ -221,7 +245,15 @@ export function classifyIntent(entrada: string, resumen: ResumenVista): Intencio
   mensaje = sinFrente(mensaje, SALUDO);
   if (!plano(mensaje)) return consulta("Es un saludo: se contesta, no se toca el lienzo.");
   for (let i = 0; i < 2; i++) mensaje = sinFrente(mensaje, MULETILLA).replace(/^[¿¡\s]+/, "");
+  // «para esa vista usar…»: el marco dice SOBRE QUÉ; lo que sigue es lo que se clasifica.
+  mensaje = sinFrente(mensaje, MARCO_VISTA);
   let base = parejo(mensaje);
+  // Retroalimentación sobre lo dibujado (#806). Con la vista vacía no hay qué
+  // refinar: lo mismo es pedir el diagrama.
+  const refinar = (motivo: string): Intencion =>
+    resumen.elementos
+      ? { modo: "refinar", motivo }
+      : { modo: "creativo", motivo: "Dice con qué armarlo y la vista está vacía: se propone el diagrama." };
   if (ACUSE.test(base) && !palabras(base).some(esAccion)) {
     return consulta("Es un acuse o un pedido de ayuda: se contesta, no se toca el lienzo.");
   }
@@ -237,7 +269,7 @@ export function classifyIntent(entrada: string, resumen: ResumenVista): Intencio
   const formula = CORTESIA.exec(base);
   if (formula) {
     const sigue = palabras(base.slice(formula[0].length))[0];
-    if (esAccion(sigue) || EXPLICAR.some((r) => sigue?.startsWith(r))) {
+    if (esAccion(sigue) || esRefinar(sigue) || EXPLICAR.some((r) => sigue?.startsWith(r))) {
       mensaje = mensaje.slice(formula[0].length).trimStart();
       base = parejo(mensaje);
       cortes = true;
@@ -256,9 +288,18 @@ export function classifyIntent(entrada: string, resumen: ResumenVista): Intencio
   // 5 · Declara una duda.
   if (DUDA.test(base)) return consulta("Es una pregunta: declara una duda sobre el modelo.");
 
+  // 5b · Un deseo en subjuntivo, sin signo de pregunta: «que la base sea Postgres».
+  // Va antes del interrogativo: ese «que» no pregunta nada.
+  if (!pregunta && DESEO.test(base)) return refinar("Corrige lo dibujado: dice cómo tiene que quedar.");
+
   if (!cortes) {
     // 6 · Abre con un interrogativo: pregunta, lleve o no el signo.
     if (INTERROGATIVO.test(base) && !COMO_ROL.test(base)) return consulta("Es una pregunta: abre con un interrogativo.");
+    // «¿y con Postgres?», «¿mejor con Aurora?»: propone una alternativa preguntando.
+    // Puede querer que se evalúe o que se haga: lo dice el hilo, no la frase (#806).
+    if (pregunta && PREFERENCIA.test(base)) {
+      return dudoso("Propone una alternativa en forma de pregunta: puede ser una consulta o una corrección.");
+    }
     if (pregunta && ESTADO.test(base)) return consulta("Es una pregunta: pregunta cómo es el modelo.");
     // 7 · Lleva signo de pregunta.
     if (pregunta) {
@@ -268,6 +309,16 @@ export function classifyIntent(entrada: string, resumen: ResumenVista): Intencio
     }
     // 8 · Sujeto al frente: una afirmación sobre el modelo, no una orden.
     if (SUJETO.test(base)) return dudoso("Afirma algo sobre el modelo; no dice qué hacer con eso.");
+  }
+
+  // 8b · Retroalimentación con forma de instrucción: «usar ECS con Fargate»,
+  // «prefiero Aurora», «con Postgres». Con signo de pregunta sólo vale tras la
+  // cortesía («¿podés usar Postgres?»): lo demás ya se fue por arriba.
+  if ((cortes || !pregunta) && esRefinar(primera)) {
+    return refinar("Corrige lo dibujado: dice con qué rehacerlo, no nombra una pieza suelta.");
+  }
+  if (!pregunta && !cortes && PREFERENCIA.test(base)) {
+    return refinar("Corrige lo dibujado: expresa una preferencia sobre lo que ya está.");
   }
 
   // 9 · «hacelo»: una orden que sólo se entiende con lo conversado antes.
@@ -331,7 +382,7 @@ export function classifyIntent(entrada: string, resumen: ResumenVista): Intencio
 /**
  * Lo que el MODELO entendió cuando las reglas no alcanzaron (`intentTask`).
  * Nunca lanza y nunca inventa: una salida que no se puede leer, o una intención
- * fuera de las cuatro, es «ambiguo» —y ahí se le pregunta al humano—. Aceptar
+ * fuera de las conocidas, es «ambiguo» —y ahí se le pregunta al humano—. Aceptar
  * cualquier cosa parecida a «crear» sería volver a escribir por una pregunta.
  */
 export function parseIntencion(raw: string): { modo: ModoConstructor; motivo: string } {
@@ -346,16 +397,20 @@ export function parseIntencion(raw: string): { modo: ModoConstructor; motivo: st
   }
   const o = dato as { intencion?: unknown; motivo?: unknown };
   const dicho = typeof o?.intencion === "string" ? plano(o.intencion) : "";
-  const modo = (["consulta", "creativo", "editor"] as const).find((m) => m === dicho);
+  const modo = (["consulta", "creativo", "editor", "refinar"] as const).find((m) => m === dicho);
   if (!modo) return sinDecidir;
   const motivo = typeof o.motivo === "string" && o.motivo.trim() ? o.motivo.trim().slice(0, 200) : "sin motivo";
   return { modo, motivo: `Lo decidió el modelo: ${motivo}` };
 }
 
 /** Las salidas que se le ofrecen al humano cuando ni las reglas ni el modelo deciden. */
-export function opcionesDeModo(): { id: string; label: string; detalle?: string }[] {
+export function opcionesDeModo(conContenido = false): { id: string; label: string; detalle?: string }[] {
   return [
     { id: "consulta", label: "Sólo responder", detalle: "Te contesto sobre el modelo y no toco nada." },
+    // Ajustar sólo tiene sentido si hay algo dibujado (#806).
+    ...(conContenido
+      ? [{ id: "refinar", label: "Ajustar esta vista con lo que dije", detalle: "Aplico tu corrección sobre lo que ya está; se puede deshacer." }]
+      : []),
     { id: "creativo", label: "Proponer el diagrama completo", detalle: "Lo dibujo entero y vos revisás." },
     { id: "editor", label: "Cambiar algo puntual", detalle: "Decime qué elemento o relación toco." },
   ];

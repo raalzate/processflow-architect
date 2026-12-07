@@ -14,7 +14,8 @@ import { BANCO_DE_INTENCIONES, RESERVA_DE_INTENCIONES, type IntencionEsperada } 
  */
 const vista = { elementos: 6, tipos: notationTypes("c4", { includeContainers: true }), nombre: "Modelo" };
 const resultados = BANCO_DE_INTENCIONES.map((c) => ({ ...c, obtenida: classifyIntent(c.frase, vista).modo as IntencionEsperada }));
-const escribe = (m: IntencionEsperada) => m === "creativo" || m === "editor";
+// Refinar también escribe: rehace la vista con la corrección (#806).
+const escribe = (m: IntencionEsperada) => m === "creativo" || m === "editor" || m === "refinar";
 
 /** Umbral de acierto exacto de las reglas. Sólo sube. */
 const ACIERTO_MINIMO = 0.95;
@@ -26,6 +27,7 @@ describe("banco de intenciones · reglas sin modelo", () => {
     expect(por("consulta")).toBeGreaterThanOrEqual(60);
     expect(por("creativo")).toBeGreaterThanOrEqual(15);
     expect(por("editor")).toBeGreaterThanOrEqual(20);
+    expect(por("refinar")).toBeGreaterThanOrEqual(20);
     expect(por("ambiguo")).toBeGreaterThanOrEqual(10);
     expect(new Set(BANCO_DE_INTENCIONES.map((c) => c.frase)).size).toBe(BANCO_DE_INTENCIONES.length);
   });
@@ -56,6 +58,15 @@ describe("banco de intenciones · reglas sin modelo", () => {
     expect(acierto, `fallos:\n${fallos.map((r) => `  ${r.frase} → ${r.obtenida} (esperada ${r.esperada})`).join("\n")}`).toBeGreaterThanOrEqual(
       ACIERTO_MINIMO
     );
+  });
+
+  it("la retroalimentación sobre lo dibujado no se confunde con una pregunta ni con un diagrama nuevo (#806)", () => {
+    const i = classifyIntent("para esa vista usar ECS con fargate y postgres", vista);
+    expect(i.modo).toBe("refinar");
+    // «no, que…»: ese «que» no pregunta nada.
+    expect(classifyIntent("no, que la base sea postgres", vista).modo).toBe("refinar");
+    // Sin nada dibujado no hay qué corregir: es pedir el diagrama.
+    expect(classifyIntent("usar ECS con fargate y postgres", { ...vista, elementos: 0 }).modo).toBe("creativo");
   });
 
   it("el caso que originó el banco", () => {

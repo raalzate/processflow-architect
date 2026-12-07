@@ -41,6 +41,15 @@ function opcionesDeElementos(graph: GraphData, nombres?: string[]): BuilderOptio
 const pideInvertir = (mensaje: string) => /\b(invert|invierte|invirt|da(r)? vuelta|al rev)/i.test(mensaje);
 
 /** La etiqueta nueva de una relación, cuando el pedido la dicta entre comillas. */
+/** Artículo o demostrativo al frente de un nombre dicho en una frase. */
+const ARTICULO = /^(el|la|los|las|un|una|ese|esa|este|esta|al|del)\s+/i;
+
+/** ¿El pedido habla de una RELACIÓN (y no de una caja nueva entre dos)? */
+const pideRelacion = (mensaje: string) =>
+  /\b(relacion\w*|flecha|arista|conexion|conect\w*|un[ie]\w*|vincul\w*|enlaz\w*)\b/.test(
+    mensaje.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  );
+
 const etiquetaDictada = (mensaje: string) => /["«“]([^"»”]{2,60})["»”]/.exec(mensaje)?.[1];
 
 /**
@@ -60,7 +69,13 @@ export function planEditorCall(
 
   /** Resuelve un nombre a UNA caja, o devuelve la pregunta que corresponde. */
   const resolver = (nombre: string): { nombre: string } | PlanEditor => {
-    const r = elementoPorNombre(graph, nombre);
+    let r = elementoPorNombre(graph, nombre);
+    // «entre EL servicio de pedidos y LA base»: el artículo es de la frase, no del
+    // nombre. Preguntar «¿cuál querías?» con la caja a la vista es no escuchar (#806).
+    if (r.kind === "ninguno") {
+      const sinArticulo = nombre.replace(ARTICULO, "").trim();
+      if (sinArticulo && sinArticulo !== nombre) r = elementoPorNombre(graph, sinArticulo);
+    }
     if (r.kind === "uno") return { nombre: r.valor.nombre };
     if (r.kind === "varios") {
       return {
@@ -97,6 +112,11 @@ export function planEditorCall(
       };
     }
     if (intencion.accion === "crear") {
+      // «agregá una caché ENTRE A y B» no pide una flecha de A a B: pide una caja
+      // en el medio. Eso no es una operación de un paso (#806).
+      if (!pideRelacion(mensaje)) {
+        return { kind: "sin-plan", motivo: "Pide intercalar algo entre dos elementos, no relacionarlos." };
+      }
       const label = etiquetaDictada(mensaje);
       return {
         kind: "llamada",
@@ -169,6 +189,14 @@ export function planEditorCall(
       call: { tool: "add_view_element", args: conVista({ name: o.nombre, type: o.tipo }) },
       resumen: `Agregar "${o.nombre}" (${o.tipo}) a la vista.`,
     };
+  }
+
+  // «cambiá la base a Postgres»: sin un tipo de la notación en el pedido, lo
+  // único que este atajo sabe modificar de una caja —su tipo— no aplica. Resolver
+  // el nombre primero terminaba preguntando «¿cuál querías?» por algo que el
+  // humano ya había dicho (#806).
+  if (intencion.accion === "modificar" && !o.tipo) {
+    return { kind: "sin-plan", motivo: "El pedido no dice qué cambiarle al elemento." };
   }
 
   if (o.nombre && (intencion.accion === "eliminar" || intencion.accion === "modificar")) {

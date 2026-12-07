@@ -61,7 +61,7 @@ import { tiposDeNotaciones } from "../multi-notation";
 import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, type Intencion } from "./builder-intent";
 import { planEditorCall } from "./builder-editor";
 import { runCreative, contextoMermaid, cuantosElementos, type CreativeResult } from "./builder-creative";
-import { builderAnswerTask, creativeDiagramTask, intentTask } from "./tasks";
+import { builderAnswerTask, creativeDiagramTask, intentTask, refineDiagramTask } from "./tasks";
 import { hostBridge } from "@/lib/host-bridge";
 
 /** La vista que el humano está mirando: el «acá» de sus pedidos (015). */
@@ -80,6 +80,11 @@ export interface BuilderDeps {
   /** Pide el diagrama completo en Mermaid (modo creativo, 015). */
   generarDiagrama: (
     input: { pedido: string; existente?: string; notation?: string; hallazgos?: string[] },
+    ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
+  ) => Promise<string>;
+  /** Pide el diagrama de la vista ya CORREGIDO con la retroalimentación del humano (#806). */
+  refinarDiagrama: (
+    input: Parameters<NonNullable<typeof refineDiagramTask.buildPrompt>>[0],
     ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
   ) => Promise<string>;
   /** Desempate de intención cuando las reglas no alcanzan (#800). */
@@ -160,6 +165,11 @@ export const defaultBuilderDeps: BuilderDeps = {
     const r = await route(creativeDiagramTask, input, ctx);
     return r.output;
   },
+  refinarDiagrama: async (input, ctx) => {
+    sinMotorLocal(refineDiagramTask, refineDiagramTask.buildPrompt!(input).prompt, ctx.mode);
+    const r = await route(refineDiagramTask, input, ctx);
+    return r.output;
+  },
   clasificar: async (input, ctx) => {
     sinMotorLocal(intentTask, intentTask.buildPrompt!(input).prompt, ctx.mode);
     const r = await route(intentTask, input, ctx);
@@ -181,6 +191,10 @@ const SYSTEM = [
   "—preguntá con opciones concretas en vez de suponer—,",
   'o {"final":"<qué hiciste, en español>"} cuando la tarea esté terminada.',
   "Nunca inventes herramientas ni argumentos: usá sólo los del menú.",
+  // Un CLI agéntico busca esas herramientas entre las SUYAS, no las encuentra y
+  // contesta que no puede (#806). No son suyas: el JSON es la llamada.
+  "Las herramientas del menú NO las ejecutás vos y no tienen que estar instaladas en tu sesión: escribís el JSON y la app las ejecuta y te devuelve el resultado.",
+  "Nunca digas que no tenés herramientas ni pidas que te las habiliten.",
   "Antes de construir, orientate (get_app_state / list_views). Antes de cerrar, validá y exportá.",
   "OJO: el diagrama que construís vive en el workspace del MCP, NO en el proyecto de la app.",
   "get_app_state seguirá diciendo 0 elementos mientras trabajás: eso es normal, no es que se haya perdido.",
@@ -267,6 +281,21 @@ export function preguntaDelTurno(raw: string): { texto: string; opciones: Builde
     )
     .filter((o) => o.label);
   return opciones.length >= 2 ? { texto: texto.trim(), opciones } : null;
+}
+
+/**
+ * ¿El turno dice que el modelo «no tiene las herramientas»? Pasa con los CLIs
+ * agénticos: ven un menú de herramientas, las buscan entre las propias y, al no
+ * encontrarlas, piden que se las habiliten (#806).
+ */
+export function diceQueNoTieneHerramientas(raw: string): boolean {
+  const t = (raw ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/"tool"\s*:/.test(t)) return false;
+  return (
+    /no\s+(tengo|cuento\s+con|dispongo\s+de|veo|encuentro)[^.{}]{0,60}herramientas/.test(t) ||
+    /herramientas[^.{}]{0,60}no\s+estan\s+(disponibles|habilitadas)/.test(t) ||
+    /habilit\w*[^.{}]{0,40}(processflow|herramientas|mcp)/.test(t)
+  );
 }
 
 /** Las salidas cuando no hay con qué correr el constructor sin la IA local (#666). */
@@ -364,6 +393,29 @@ async function bucle(
       raw = await deps.generate(prompt, SYSTEM, input.mode, input.provider, input.model);
     } catch (e: any) {
       return { reply: `No pude pensar el próximo paso: ${e?.message ?? e}`, steps, state };
+    }
+
+    // El modelo creyó que las herramientas eran SUYAS y avisa que no las tiene:
+    // eso no es una pregunta para el humano (#806). Se le explica una vez; si
+    // insiste, la corrida termina diciendo qué pasó en vez de mostrar botones
+    // que no llevan a ningún lado.
+    if (diceQueNoTieneHerramientas(raw)) {
+      const avisos = state.pasos.filter((p) => p.tool === "(sin herramientas)").length;
+      if (avisos >= 1) {
+        return {
+          reply:
+            "El motor de IA no siguió el protocolo: insiste en que no tiene las herramientas, cuando las ejecuta la app. " +
+            "No toqué el lienzo. Probá decirlo de otra forma o cambiar de motor en Ajustes.",
+          steps,
+          state,
+        };
+      }
+      const recordatorio =
+        "Las herramientas del menú las ejecuta LA APP, no vos: no hace falta que estén en tu sesión. " +
+        'Respondé con el JSON de la llamada ({"tool":"…","args":{…}}) y vas a recibir el resultado.';
+      paso({ type: "observation", content: recordatorio });
+      state = applyObservation(state, { tool: "(sin herramientas)", args: {} }, { ok: false, texto: recordatorio }, { neutra: true });
+      continue;
     }
 
     const consulta = preguntaDelTurno(raw);
@@ -637,14 +689,21 @@ export async function despachar(
 
   if (modo === "consulta") return responderConsulta(input, deps, steps, paso);
 
+  const conContenido = cuantosElementos(input.vista.graph) > 0;
   if (modo === "ambiguo") {
-    const texto = "No me queda claro qué necesitás: ¿te respondo sobre el modelo, propongo el diagrama completo o cambio algo puntual?";
+    const texto = conContenido
+      ? "No me queda claro qué necesitás: ¿te respondo sobre el modelo, ajusto esta vista con lo que dijiste, propongo el diagrama completo o cambio algo puntual?"
+      : "No me queda claro qué necesitás: ¿te respondo sobre el modelo, propongo el diagrama completo o cambio algo puntual?";
     return {
       reply: texto,
       steps,
-      state: askUser(startRun(), { texto, opciones: opcionesDeModo() }),
+      state: askUser(startRun(), { texto, opciones: opcionesDeModo(conContenido) }),
     };
   }
+
+  // Retroalimentación sobre lo dibujado (#806). Sin nada dibujado no hay qué
+  // corregir: es pedir el diagrama.
+  if (modo === "refinar") return creativo(input, deps, steps, paso, conContenido);
 
   if (modo === "creativo") {
     return creativo(input, deps, steps, paso);
@@ -652,7 +711,16 @@ export async function despachar(
 
   const plan = planEditorCall(intencion, input.vista.graph, input.message, input.vista.nombre);
   if (plan.kind === "sin-plan") {
-    // El atajo cubre lo frecuente; lo demás lo atiende el agente de siempre.
+    // Sin atajo determinista. Sobre una vista con contenido, un cambio que no es
+    // UNA operación con nombre y tipo («cambiá la base a Postgres», «agregá una
+    // caché entre A y B») se atiende como corrección: el modelo devuelve la
+    // vista corregida y se dice qué cambió (#806). Borrar queda afuera: lo
+    // destructivo va por el camino que confirma.
+    if (conContenido && intencion.accion !== "eliminar" && destinoDe(input.message).kind === "activa") {
+      paso({ type: "decision", content: `Modo refinar: ${plan.motivo} Se aplica como corrección sobre la vista.` });
+      return creativo(input, deps, steps, paso, true);
+    }
+    // Lo demás lo atiende el agente de siempre.
     paso({ type: "observation", content: `Sin atajo determinista: ${plan.motivo}` });
     return null;
   }
@@ -719,12 +787,17 @@ async function responderConsulta(
   }
 }
 
-/** El modo creativo, con el MCP y el modelo puestos por `deps`. */
+/**
+ * El modo creativo, con el MCP y el modelo puestos por `deps`. Con `refinar`, el
+ * pedido es una corrección sobre la vista abierta: se rehace conservando lo que
+ * no se tocó y se aplica directo (#806).
+ */
 async function creativo(
   input: BuilderAgentInput,
   deps: BuilderDeps,
   steps: AgentStep[],
-  paso: (s: AgentStep) => void
+  paso: (s: AgentStep) => void,
+  refinar = false
 ): Promise<BuilderAgentResult> {
   const vista = input.vista!;
   // «una nueva vista» va a una pestaña nueva (#431), con un nombre que no choque.
@@ -734,11 +807,20 @@ async function creativo(
       ? { ...leido, nombre: nombreLibre(leido.nombre, input.vistas.map((v) => v.name)) }
       : leido;
   const r: CreativeResult = await runCreative(
-    { pedido: input.message, vista, destino },
+    { pedido: input.message, vista, destino, ...(refinar ? { refinar: { historial: input.history } } : {}) },
     {
       generar: (i) =>
         deps.generarDiagrama(i, { mode: input.mode, provider: input.provider, model: input.model }),
-      aplicar: async (graph, view) => deps.callTool("set_view_graph", { graph: JSON.stringify(graph), view }),
+      refinar: (i) =>
+        deps.refinarDiagrama(i, { mode: input.mode, provider: input.provider, model: input.model }),
+      // Una corrección que reemplaza piezas las quita a propósito: sin el permiso,
+      // `set_view_graph` rechaza el grafo para no perder nada por accidente.
+      aplicar: async (graph, view, opts) =>
+        deps.callTool("set_view_graph", {
+          graph: JSON.stringify(graph),
+          view,
+          ...(opts?.quita ? { allowRemovals: true } : {}),
+        }),
       crear: async (viewName, graph) =>
         deps.callTool("export_as_view", { viewName, graph: JSON.stringify(graph), notation: vista.notation }),
       verificar: () => verificarLienzo(deps, input.allow),
@@ -769,7 +851,9 @@ async function creativo(
   paso({
     type: "action",
     tool: publicada.tool,
-    content: `Diagrama publicado en ${r.nueva ? "la pestaña nueva " : ""}"${r.vista}".`,
+    content: r.cambios
+      ? `Corrección aplicada en "${r.vista}".`
+      : `Diagrama publicado en ${r.nueva ? "la pestaña nueva " : ""}"${r.vista}".`,
   });
   const state = applyObservation(startRun(), publicada, { ok: true, texto: r.reply });
   return { reply: r.reply, steps, state };
@@ -879,7 +963,7 @@ export async function answerBuilderAgent(
     return conDeshacer(await bucle(input, deps, tools, extendRun(state), steps), respaldo);
   }
   // El humano eligió el modo: se despacha con ese, sin volver a preguntarlo (015).
-  if (eleccion.id === "creativo" || eleccion.id === "editor" || eleccion.id === "consulta") {
+  if (eleccion.id === "creativo" || eleccion.id === "editor" || eleccion.id === "consulta" || eleccion.id === "refinar") {
     const atajo = await despachar(input, deps, tools, steps, paso, eleccion.id);
     if (atajo) return conDeshacer(atajo, respaldo);
   }
