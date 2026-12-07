@@ -1312,6 +1312,20 @@ export class CollaborationEngine {
         if (response.revoked) {
           room.stored.revoked = true;
           this.saveConfig();
+          // El estado se dice ANTES de salir (#801): esta rama no pasa por el `catch`, y sin
+          // esto el invitado revocado seguía viéndose «conectando» hasta que la purga lo cerraba.
+          this.closePresenceStream(room.connection);
+          room.connection?.close(BigInt(1), []);
+          room.connection = undefined;
+          room.status.connected = false;
+          room.status.participants = undefined;
+          room.status.peers = 1;
+          room.presence.clear();
+          room.locations.clear();
+          room.status.state = "offline";
+          room.status.route = "none";
+          room.status.error = response.error ?? "Acceso revocado por el anfitrión.";
+          this.emit(room);
           // Sin await: la purga espera a esta misma sincronización.
           void this.purge(room, "revoked").catch(error => console.error("Purga de copia prestada:", error));
           return;
