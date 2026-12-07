@@ -791,6 +791,11 @@ export const refineDiagramTask: AiTask<
           "- Aplicá lo que pide la corrección. Lo que la corrección no toca queda IGUAL: mismo nombre, mismo tipo, mismas relaciones.",
           "- Si reemplaza una tecnología o un componente, cambiá las cajas afectadas y reconectá sus relaciones para que nada quede suelto.",
           "- No agregues ni quites nada que la corrección no pida.",
+          // Una notación no tiene un tipo por tecnología (en C4 todo servicio es
+          // «Contenedor»): sin decir dónde va, el modelo devolvía el diagrama tal
+          // cual y la corrección se perdía (#808).
+          "- Una tecnología, plataforma o producto que no tiene un tipo propio en la lista se escribe en el NOMBRE de la caja («Servicio de pagos» → «Servicio de pagos (ECS Fargate)»).",
+          "- El resultado tiene que ser DISTINTO del actual: si lo devolvés igual, la corrección no se aplicó.",
         ].join("\n"),
         `TIPOS VÁLIDOS de la notación ${getNotation(i.notation).label}: ${tipos.join(", ")}.`,
         contenedores.length ? `De esos, agrupan a otros (van como subgraph): ${contenedores.join(", ")}.` : "",
