@@ -60,8 +60,8 @@ import type { NotationId } from "../notations";
 import { tiposDeNotaciones } from "../multi-notation";
 import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, type Intencion } from "./builder-intent";
 import { planEditorCall } from "./builder-editor";
-import { runCreative, cuantosElementos, type CreativeResult } from "./builder-creative";
-import { creativeDiagramTask } from "./tasks";
+import { runCreative, contextoMermaid, cuantosElementos, type CreativeResult } from "./builder-creative";
+import { builderAnswerTask, creativeDiagramTask, intentTask } from "./tasks";
 import { hostBridge } from "@/lib/host-bridge";
 
 /** La vista que el humano está mirando: el «acá» de sus pedidos (015). */
@@ -80,6 +80,16 @@ export interface BuilderDeps {
   /** Pide el diagrama completo en Mermaid (modo creativo, 015). */
   generarDiagrama: (
     input: { pedido: string; existente?: string; notation?: string; hallazgos?: string[] },
+    ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
+  ) => Promise<string>;
+  /** Desempate de intención cuando las reglas no alcanzan (#800). */
+  clasificar: (
+    input: Parameters<NonNullable<typeof intentTask.buildPrompt>>[0],
+    ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
+  ) => Promise<{ modo: Intencion["modo"]; motivo: string }>;
+  /** Responde una consulta sobre la vista abierta, sin herramientas (#800). */
+  responder: (
+    input: Parameters<NonNullable<typeof builderAnswerTask.buildPrompt>>[0],
     ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
   ) => Promise<string>;
   /** ¿Hay un CLI (Claude Code / Codex) que razone por el constructor? (#666) */
@@ -122,7 +132,7 @@ const electron = (): any => hostBridge();
  * `cli` el router cae al motor local si el CLI deja de responder. Esa caída, en
  * el constructor, se corta acá en vez de ejecutarse (#666).
  */
-function sinMotorLocal(task: AiTask, prompt: string, mode: AiMode): void {
+function sinMotorLocal(task: AiTask<any, any>, prompt: string, mode: AiMode): void {
   if (chooseProvider(task, prompt.length, { mode }).provider === "local") {
     throw new Error("el constructor no corre con la IA local y el CLI no está disponible");
   }
@@ -148,6 +158,16 @@ export const defaultBuilderDeps: BuilderDeps = {
   generarDiagrama: async (input, ctx) => {
     sinMotorLocal(creativeDiagramTask, creativeDiagramTask.buildPrompt!(input).prompt, ctx.mode);
     const r = await route(creativeDiagramTask, input, ctx);
+    return r.output;
+  },
+  clasificar: async (input, ctx) => {
+    sinMotorLocal(intentTask, intentTask.buildPrompt!(input).prompt, ctx.mode);
+    const r = await route(intentTask, input, ctx);
+    return r.output;
+  },
+  responder: async (input, ctx) => {
+    sinMotorLocal(builderAnswerTask, builderAnswerTask.buildPrompt!(input).prompt, ctx.mode);
+    const r = await route(builderAnswerTask, input, ctx);
     return r.output;
   },
   cliDisponible: () => cliAvailable(),
@@ -573,8 +593,11 @@ export function resumenDeVista(input: BuilderAgentInput) {
  *
  *  - `creativo` → una inferencia devuelve el diagrama entero (`runCreative`).
  *  - `editor`   → las consultas resuelven la llamada y se ejecuta UNA.
- *  - `ambiguo`  → se pregunta con opciones; suponer es cómo el agente terminaba
- *                 creando un diagrama nuevo cuando le pedían tocar el que había.
+ *  - `consulta` → se responde conversando; el lienzo no se toca (#800).
+ *  - `ambiguo`  → las reglas no alcanzaron: lo desempata el modelo (`intentTask`)
+ *                 y, si tampoco decide, se pregunta con opciones. Suponer es cómo
+ *                 el agente terminaba creando un diagrama nuevo cuando le pedían
+ *                 tocar el que había —o tocándolo cuando sólo le preguntaban—.
  *
  * Devuelve `null` cuando el atajo no aplica: ahí sigue el bucle de siempre. El
  * modo elegido y por qué quedan en la traza (FR-001).
@@ -588,12 +611,34 @@ export async function despachar(
   forzado?: Intencion["modo"]
 ): Promise<BuilderAgentResult | null> {
   if (!input.vista) return null;
-  const intencion = classifyIntent(input.message, resumenDeVista(input));
-  const modo = forzado ?? intencion.modo;
-  paso({ type: "decision", content: `Modo ${modo}: ${intencion.motivo}` });
+  const resumen = resumenDeVista(input);
+  const intencion = classifyIntent(input.message, resumen);
+  let modo = forzado ?? intencion.modo;
+  paso({ type: "decision", content: `Modo ${modo}: ${forzado ? "lo eligió el humano." : intencion.motivo}` });
 
   if (modo === "ambiguo") {
-    const texto = "¿Querés que proponga el diagrama completo o que cambie algo puntual de lo que ya está?";
+    // Las reglas no alcanzaron: una inferencia corta, con la conversación a la
+    // vista, antes de frenar al humano con una pregunta que quizá ya contestó.
+    try {
+      const decidido = await deps.clasificar(
+        {
+          mensaje: input.message,
+          vista: { nombre: resumen.nombre, elementos: resumen.elementos, notation: input.vista.notation },
+          historial: input.history,
+        },
+        { mode: input.mode, provider: input.provider, model: input.model }
+      );
+      modo = decidido.modo;
+      paso({ type: "decision", content: `Modo ${modo}: ${decidido.motivo}` });
+    } catch (e: any) {
+      paso({ type: "observation", content: `No pude desempatar la intención con el modelo: ${e?.message ?? e}` });
+    }
+  }
+
+  if (modo === "consulta") return responderConsulta(input, deps, steps, paso);
+
+  if (modo === "ambiguo") {
+    const texto = "No me queda claro qué necesitás: ¿te respondo sobre el modelo, propongo el diagrama completo o cambio algo puntual?";
     return {
       reply: texto,
       steps,
@@ -643,6 +688,35 @@ export async function despachar(
 
   const state = await ejecutar(veredicto.call, deps, startRun(), paso);
   return { reply: await cierre(state, deps, input.allow), steps, state };
+}
+
+/**
+ * Una consulta se RESPONDE (#800): el modelo recibe la vista abierta y la
+ * conversación, sin herramientas. No hay estado de corrida que retomar ni nada
+ * que deshacer: el lienzo queda como estaba.
+ */
+async function responderConsulta(
+  input: BuilderAgentInput,
+  deps: BuilderDeps,
+  steps: AgentStep[],
+  paso: (s: AgentStep) => void
+): Promise<BuilderAgentResult> {
+  const vista = input.vista!;
+  try {
+    const reply = await deps.responder(
+      {
+        pregunta: input.message,
+        vista: { nombre: vista.nombre, notation: vista.notation, diagrama: contextoMermaid(vista) },
+        historial: input.history,
+      },
+      { mode: input.mode, provider: input.provider, model: input.model }
+    );
+    return { reply: reply || "No obtuve una respuesta del modelo.", steps, state: startRun() };
+  } catch (e: any) {
+    const reply = `No pude responder: ${e?.message ?? e}`;
+    paso({ type: "observation", content: reply });
+    return { reply, steps, state: startRun() };
+  }
 }
 
 /** El modo creativo, con el MCP y el modelo puestos por `deps`. */
@@ -805,7 +879,7 @@ export async function answerBuilderAgent(
     return conDeshacer(await bucle(input, deps, tools, extendRun(state), steps), respaldo);
   }
   // El humano eligió el modo: se despacha con ese, sin volver a preguntarlo (015).
-  if (eleccion.id === "creativo" || eleccion.id === "editor") {
+  if (eleccion.id === "creativo" || eleccion.id === "editor" || eleccion.id === "consulta") {
     const atajo = await despachar(input, deps, tools, steps, paso, eleccion.id);
     if (atajo) return conDeshacer(atajo, respaldo);
   }

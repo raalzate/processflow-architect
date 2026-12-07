@@ -825,10 +825,107 @@ describe("humo: constructor en dos modos (015)", () => {
       ...baseVista,
       message: "el checkout",
       vista: { nombre: "Modelo", notation: "c4", graph: mcp.estado.graph },
-      deps: { listTools: async () => TOOLS_VISTA, callTool: mcp.callTool, generate: vi.fn(), generarDiagrama: vi.fn() },
+      deps: {
+        listTools: async () => TOOLS_VISTA,
+        callTool: mcp.callTool,
+        generate: vi.fn(),
+        generarDiagrama: vi.fn(),
+        // El modelo tampoco pudo decidir: recién ahí se le pregunta al humano (#800).
+        clasificar: vi.fn().mockResolvedValue({ modo: "ambiguo", motivo: "no se sabe" }),
+      },
     });
-    expect(r.state.pregunta?.opciones.map((o) => o.id)).toEqual(["creativo", "editor"]);
+    expect(r.state.pregunta?.opciones.map((o) => o.id)).toEqual(["consulta", "creativo", "editor"]);
     expect(mcp.llamadas).toEqual([]);
+  });
+
+  /**
+   * #800: «¿para qué dos ALB?» recibía «¿proponer el diagrama completo o cambiar
+   * algo puntual?». Una pregunta se responde, con el diagrama a la vista, y el
+   * lienzo no se toca.
+   */
+  describe("una consulta se responde y no toca el lienzo (#800)", () => {
+    const depsDe = (mcp: ReturnType<typeof mcpDeVista>, extra: Record<string, unknown> = {}) => ({
+      listTools: async () => TOOLS_VISTA,
+      callTool: mcp.callTool,
+      generate: vi.fn(),
+      generarDiagrama: vi.fn(),
+      clasificar: vi.fn(),
+      responder: vi.fn().mockResolvedValue("Uno recibe el tráfico de internet y el otro reparte entre capas."),
+      ...extra,
+    });
+    const vista = (mcp: ReturnType<typeof mcpDeVista>) => ({ nombre: "Modelo", notation: "c4" as const, graph: mcp.estado.graph });
+
+    it("la pregunta del caso real: responde, sin preguntar el modo, sin el modelo de desempate y sin llamadas al MCP", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp);
+      const historial = [{ role: "user", content: "hacé un diseño de tres capas" }, { role: "assistant", content: "Listo." }];
+      const r = await runBuilderAgent({ ...baseVista, message: "para que dos alb?", vista: vista(mcp), history: historial, deps });
+
+      expect(r.reply).toContain("tráfico de internet");
+      expect(r.state.pregunta).toBeUndefined();
+      expect(deps.clasificar).not.toHaveBeenCalled();
+      expect(deps.generarDiagrama).not.toHaveBeenCalled();
+      expect(deps.generate).not.toHaveBeenCalled();
+      expect(mcp.llamadas).toEqual([]);
+      // El modelo responde sobre ESTE diagrama y con el hilo a la vista.
+      const [entrada] = deps.responder.mock.calls[0];
+      expect(entrada.pregunta).toBe("para que dos alb?");
+      expect(entrada.vista.diagrama).toContain("Controlador");
+      expect(entrada.historial).toEqual(historial);
+      expect(r.steps[0]).toMatchObject({ type: "decision", content: expect.stringContaining("Modo consulta") });
+    });
+
+    it("lo que las reglas no deciden lo desempata el modelo: una idea en forma de pregunta se responde", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp, { clasificar: vi.fn().mockResolvedValue({ modo: "consulta", motivo: "Lo decidió el modelo: evalúa una idea" }) });
+      const r = await runBuilderAgent({ ...baseVista, message: "¿y si agregamos una caché?", vista: vista(mcp), deps });
+
+      expect(deps.clasificar).toHaveBeenCalledTimes(1);
+      expect(deps.clasificar.mock.calls[0][0]).toMatchObject({ mensaje: "¿y si agregamos una caché?", vista: { nombre: "Modelo", notation: "c4" } });
+      expect(deps.responder).toHaveBeenCalledTimes(1);
+      expect(r.state.pregunta).toBeUndefined();
+      expect(mcp.llamadas).toEqual([]);
+      expect(r.steps.map((s) => s.content).join("\n")).toContain("Lo decidió el modelo");
+    });
+
+    it("si el modelo dice «creativo», se dibuja: el desempate también habilita el trabajo", async () => {
+      const mcp = mcpDeVista(null);
+      const deps = depsDe(mcp, {
+        clasificar: vi.fn().mockResolvedValue({ modo: "creativo", motivo: "Lo decidió el modelo: pide un diagrama" }),
+        generarDiagrama: vi.fn().mockResolvedValue(MERMAID_MVC),
+      });
+      const r = await runBuilderAgent({ ...baseVista, message: "tres capas en AWS", vista: vista(mcp), deps });
+
+      expect(deps.generarDiagrama).toHaveBeenCalledTimes(1);
+      expect(deps.responder).not.toHaveBeenCalled();
+      expect(cuantosElementos(mcp.estado.graph)).toBeGreaterThan(0);
+      expect(r.reply).not.toMatch(/No me queda claro/);
+    });
+
+    it("si el desempate falla, no se supone: se pregunta, y «Sólo responder» responde", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp, { clasificar: vi.fn().mockRejectedValue(new Error("sin sesión")) });
+      const input = { ...baseVista, message: "el servicio hace demasiadas cosas", vista: vista(mcp), deps };
+      const r = await runBuilderAgent(input);
+
+      expect(r.state.pregunta?.opciones.map((o) => o.id)).toEqual(["consulta", "creativo", "editor"]);
+      expect(r.steps.map((s) => s.content).join("\n")).toContain("sin sesión");
+      expect(deps.responder).not.toHaveBeenCalled();
+
+      const r2 = await answerBuilderAgent(input, r.state, "consulta");
+      expect(deps.responder).toHaveBeenCalledTimes(1);
+      expect(r2.reply).toContain("tráfico de internet");
+      expect(r2.state.pregunta).toBeUndefined();
+      expect(mcp.llamadas).toEqual([]);
+    });
+
+    it("un fallo al responder se informa con su causa", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp, { responder: vi.fn().mockRejectedValue(new Error("el CLI no respondió")) });
+      const r = await runBuilderAgent({ ...baseVista, message: "¿qué tiene esta vista?", vista: vista(mcp), deps });
+      expect(r.reply).toBe("No pude responder: el CLI no respondió");
+      expect(mcp.llamadas).toEqual([]);
+    });
   });
 
   it("publicar sobre una vista con contenido pide confirmación y, con el sí, publica (FR-012)", async () => {
