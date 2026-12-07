@@ -35,6 +35,7 @@
     "graph:update": "graphify update",
     "graph:query": "graphify query",
     "mcp:config": "tsx scripts/mcp-config.ts",
+    "eval:intent": "tsx scripts/eval-chat-intent.ts",
     "sdd:new": "node scripts/sdd-github.mjs new",
     "sdd:tasks": "node scripts/sdd-github.mjs tasks",
     "sdd:status": "node scripts/sdd-github.mjs status",

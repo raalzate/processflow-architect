@@ -681,7 +681,7 @@ describe("humo: constructor en dos modos (015)", () => {
       } as any);
       const edit =
         name === "set_view_graph"
-          ? ({ kind: "set-graph", graph: JSON.parse(String(args.graph)) } as const)
+          ? ({ kind: "set-graph", graph: JSON.parse(String(args.graph)), allowRemovals: Boolean(args.allowRemovals) } as const)
           : name === "add_view_element"
             ? ({ kind: "add-element", name: String(args.name), type: String(args.type) } as const)
             : name === "update_view_edge"
@@ -825,10 +825,108 @@ describe("humo: constructor en dos modos (015)", () => {
       ...baseVista,
       message: "el checkout",
       vista: { nombre: "Modelo", notation: "c4", graph: mcp.estado.graph },
-      deps: { listTools: async () => TOOLS_VISTA, callTool: mcp.callTool, generate: vi.fn(), generarDiagrama: vi.fn() },
+      deps: {
+        listTools: async () => TOOLS_VISTA,
+        callTool: mcp.callTool,
+        generate: vi.fn(),
+        generarDiagrama: vi.fn(),
+        // El modelo tampoco pudo decidir: recién ahí se le pregunta al humano (#800).
+        clasificar: vi.fn().mockResolvedValue({ modo: "ambiguo", motivo: "no se sabe" }),
+      },
     });
-    expect(r.state.pregunta?.opciones.map((o) => o.id)).toEqual(["creativo", "editor"]);
+    // Con algo dibujado se ofrece además ajustar la vista con lo dicho (#806).
+    expect(r.state.pregunta?.opciones.map((o) => o.id)).toEqual(["consulta", "refinar", "creativo", "editor"]);
     expect(mcp.llamadas).toEqual([]);
+  });
+
+  /**
+   * #800: «¿para qué dos ALB?» recibía «¿proponer el diagrama completo o cambiar
+   * algo puntual?». Una pregunta se responde, con el diagrama a la vista, y el
+   * lienzo no se toca.
+   */
+  describe("una consulta se responde y no toca el lienzo (#800)", () => {
+    const depsDe = (mcp: ReturnType<typeof mcpDeVista>, extra: Record<string, unknown> = {}) => ({
+      listTools: async () => TOOLS_VISTA,
+      callTool: mcp.callTool,
+      generate: vi.fn(),
+      generarDiagrama: vi.fn(),
+      clasificar: vi.fn(),
+      responder: vi.fn().mockResolvedValue("Uno recibe el tráfico de internet y el otro reparte entre capas."),
+      ...extra,
+    });
+    const vista = (mcp: ReturnType<typeof mcpDeVista>) => ({ nombre: "Modelo", notation: "c4" as const, graph: mcp.estado.graph });
+
+    it("la pregunta del caso real: responde, sin preguntar el modo, sin el modelo de desempate y sin llamadas al MCP", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp);
+      const historial = [{ role: "user", content: "hacé un diseño de tres capas" }, { role: "assistant", content: "Listo." }];
+      const r = await runBuilderAgent({ ...baseVista, message: "para que dos alb?", vista: vista(mcp), history: historial, deps });
+
+      expect(r.reply).toContain("tráfico de internet");
+      expect(r.state.pregunta).toBeUndefined();
+      expect(deps.clasificar).not.toHaveBeenCalled();
+      expect(deps.generarDiagrama).not.toHaveBeenCalled();
+      expect(deps.generate).not.toHaveBeenCalled();
+      expect(mcp.llamadas).toEqual([]);
+      // El modelo responde sobre ESTE diagrama y con el hilo a la vista.
+      const [entrada] = deps.responder.mock.calls[0];
+      expect(entrada.pregunta).toBe("para que dos alb?");
+      expect(entrada.vista.diagrama).toContain("Controlador");
+      expect(entrada.historial).toEqual(historial);
+      expect(r.steps[0]).toMatchObject({ type: "decision", content: expect.stringContaining("Modo consulta") });
+    });
+
+    it("lo que las reglas no deciden lo desempata el modelo: una idea en forma de pregunta se responde", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp, { clasificar: vi.fn().mockResolvedValue({ modo: "consulta", motivo: "Lo decidió el modelo: evalúa una idea" }) });
+      const r = await runBuilderAgent({ ...baseVista, message: "¿y si agregamos una caché?", vista: vista(mcp), deps });
+
+      expect(deps.clasificar).toHaveBeenCalledTimes(1);
+      expect(deps.clasificar.mock.calls[0][0]).toMatchObject({ mensaje: "¿y si agregamos una caché?", vista: { nombre: "Modelo", notation: "c4" } });
+      expect(deps.responder).toHaveBeenCalledTimes(1);
+      expect(r.state.pregunta).toBeUndefined();
+      expect(mcp.llamadas).toEqual([]);
+      expect(r.steps.map((s) => s.content).join("\n")).toContain("Lo decidió el modelo");
+    });
+
+    it("si el modelo dice «creativo», se dibuja: el desempate también habilita el trabajo", async () => {
+      const mcp = mcpDeVista(null);
+      const deps = depsDe(mcp, {
+        clasificar: vi.fn().mockResolvedValue({ modo: "creativo", motivo: "Lo decidió el modelo: pide un diagrama" }),
+        generarDiagrama: vi.fn().mockResolvedValue(MERMAID_MVC),
+      });
+      const r = await runBuilderAgent({ ...baseVista, message: "tres capas en AWS", vista: vista(mcp), deps });
+
+      expect(deps.generarDiagrama).toHaveBeenCalledTimes(1);
+      expect(deps.responder).not.toHaveBeenCalled();
+      expect(cuantosElementos(mcp.estado.graph)).toBeGreaterThan(0);
+      expect(r.reply).not.toMatch(/No me queda claro/);
+    });
+
+    it("si el desempate falla, no se supone: se pregunta, y «Sólo responder» responde", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp, { clasificar: vi.fn().mockRejectedValue(new Error("sin sesión")) });
+      const input = { ...baseVista, message: "el servicio hace demasiadas cosas", vista: vista(mcp), deps };
+      const r = await runBuilderAgent(input);
+
+      expect(r.state.pregunta?.opciones.map((o) => o.id)).toEqual(["consulta", "refinar", "creativo", "editor"]);
+      expect(r.steps.map((s) => s.content).join("\n")).toContain("sin sesión");
+      expect(deps.responder).not.toHaveBeenCalled();
+
+      const r2 = await answerBuilderAgent(input, r.state, "consulta");
+      expect(deps.responder).toHaveBeenCalledTimes(1);
+      expect(r2.reply).toContain("tráfico de internet");
+      expect(r2.state.pregunta).toBeUndefined();
+      expect(mcp.llamadas).toEqual([]);
+    });
+
+    it("un fallo al responder se informa con su causa", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp, { responder: vi.fn().mockRejectedValue(new Error("el CLI no respondió")) });
+      const r = await runBuilderAgent({ ...baseVista, message: "¿qué tiene esta vista?", vista: vista(mcp), deps });
+      expect(r.reply).toBe("No pude responder: el CLI no respondió");
+      expect(mcp.llamadas).toEqual([]);
+    });
   });
 
   it("publicar sobre una vista con contenido pide confirmación y, con el sí, publica (FR-012)", async () => {
@@ -855,5 +953,169 @@ describe("humo: constructor en dos modos (015)", () => {
     // Publicó sin volver a pedirle el diagrama al modelo.
     expect(deps.generarDiagrama).toHaveBeenCalledTimes(1);
     expect(seguido.state.cambios.some((c) => c.lienzo)).toBe(true);
+  });
+
+  /**
+   * #806: «para esa vista usar ECS con fargate y postgres» terminaba en «No tengo
+   * disponibles las herramientas de Processflow». Una corrección sobre lo dibujado
+   * rehace la vista con el diagrama actual + el hilo + la corrección, se aplica
+   * directo, dice qué cambió y se puede deshacer.
+   */
+  describe("la retroalimentación sobre una vista la actualiza (#806)", () => {
+    const MERMAID_CORREGIDO = [
+      "```mermaid",
+      "flowchart LR",
+      '  ctrl["Controlador<br><i>Componente</i>"]',
+      '  svc["Servicio en Fargate<br><i>Componente</i>"]',
+      '  db[("PostgreSQL<br><i>Base de Datos</i>")]',
+      '  ctrl -->|"llama"| svc',
+      '  svc -->|"lee y escribe"| db',
+      "```",
+    ].join("\n");
+    const depsDe = (mcp: ReturnType<typeof mcpDeVista>, extra: Record<string, unknown> = {}) => ({
+      listTools: async () => TOOLS_VISTA,
+      callTool: mcp.callTool,
+      generate: vi.fn(),
+      generarDiagrama: vi.fn(),
+      refinarDiagrama: vi.fn().mockResolvedValue(MERMAID_CORREGIDO),
+      clasificar: vi.fn(),
+      responder: vi.fn(),
+      ...extra,
+    });
+    const vista = (mcp: ReturnType<typeof mcpDeVista>) => ({ nombre: "Modelo", notation: "c4" as const, graph: mcp.estado.graph });
+    const nombres = (g: GraphData | null) => (g?.big_picture?.nodos ?? []).map((n) => n.nombre).sort();
+
+    it("el caso real: aplica la corrección directo, sin preguntar el modo ni pedir confirmación, y cuenta qué cambió", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp);
+      const historial = [{ role: "user", content: "hacé un MVC" }, { role: "assistant", content: "Listo." }];
+      const r = await runBuilderAgent({
+        ...baseVista,
+        message: "para esa vista usar ECS con fargate y postgres",
+        vista: vista(mcp),
+        history: historial,
+        deps,
+      });
+
+      expect(deps.clasificar).not.toHaveBeenCalled();
+      expect(deps.generate).not.toHaveBeenCalled();
+      expect(deps.generarDiagrama).not.toHaveBeenCalled();
+      expect(deps.refinarDiagrama).toHaveBeenCalledTimes(1);
+      const [entrada] = deps.refinarDiagrama.mock.calls[0];
+      expect(entrada.correccion).toBe("para esa vista usar ECS con fargate y postgres");
+      expect(entrada.existente).toContain("Controlador");
+      expect(entrada.historial).toEqual(historial);
+
+      expect(mcp.llamadas).toContain("set_view_graph");
+      expect(r.pendiente).toBeUndefined();
+      expect(nombres(mcp.estado.graph)).toEqual(["Controlador", "PostgreSQL", "Servicio en Fargate"]);
+      expect(r.reply).toContain('Actualicé la vista "Modelo"');
+      expect(r.reply).toMatch(/Agregué: .*"PostgreSQL"/);
+      expect(r.reply).toMatch(/Quité: "Servicio"/);
+      expect(r.steps[0]).toMatchObject({ type: "decision", content: expect.stringContaining("Modo refinar") });
+      // Se aplicó directo, y lo que queda ofrecido es deshacerlo.
+      expect(r.state.pregunta?.opciones.some((o) => o.accion === "deshacer")).toBe(true);
+    });
+
+    it("«Deshacer» deja la vista como estaba antes de la corrección", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp);
+      const input = { ...baseVista, message: "mejor con postgres", vista: vista(mcp), deps };
+      const r = await runBuilderAgent(input);
+      expect(nombres(mcp.estado.graph)).toContain("PostgreSQL");
+
+      const deshacer = r.state.pregunta!.opciones.find((o) => o.accion === "deshacer")!;
+      await answerBuilderAgent(input, r.state, deshacer.id);
+      expect(nombres(mcp.estado.graph)).toEqual(["Controlador", "Servicio"]);
+    });
+
+    it("un cambio que el editor no sabe hacer de un paso se atiende como corrección, no con el bucle de herramientas", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp);
+      const r = await runBuilderAgent({ ...baseVista, message: "cambiá el servicio a fargate", vista: vista(mcp), deps });
+
+      expect(deps.generate).not.toHaveBeenCalled();
+      expect(r.state.pregunta?.texto ?? "").not.toMatch(/No encuentro/);
+      expect(deps.refinarDiagrama).toHaveBeenCalledTimes(1);
+      expect(nombres(mcp.estado.graph)).toContain("Servicio en Fargate");
+      expect(r.steps.map((s) => s.content).join("\n")).toContain("Modo refinar");
+    });
+
+    it("lo que las reglas no deciden y el modelo lee como corrección, también actualiza la vista", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const deps = depsDe(mcp, { clasificar: vi.fn().mockResolvedValue({ modo: "refinar", motivo: "Lo decidió el modelo: pide una mejora" }) });
+      await runBuilderAgent({ ...baseVista, message: "le falta una base de datos", vista: vista(mcp), deps });
+
+      expect(deps.clasificar).toHaveBeenCalledTimes(1);
+      expect(deps.refinarDiagrama).toHaveBeenCalledTimes(1);
+      expect(nombres(mcp.estado.graph)).toContain("PostgreSQL");
+    });
+
+    it("si la corrección no cambia nada, no toca la vista y lo dice", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const igual = [
+        "```mermaid",
+        "flowchart LR",
+        '  ctrl["Controlador<br><i>Componente</i>"]',
+        '  svc["Servicio<br><i>Componente</i>"]',
+        '  ctrl -->|"llama"| svc',
+        "```",
+      ].join("\n");
+      const deps = depsDe(mcp, { refinarDiagrama: vi.fn().mockResolvedValue(igual) });
+      const r = await runBuilderAgent({ ...baseVista, message: "usar buenas prácticas", vista: vista(mcp), deps });
+
+      expect(mcp.llamadas).not.toContain("set_view_graph");
+      expect(r.reply).toMatch(/no toqué la vista/);
+      expect(r.state.pregunta).toBeUndefined();
+    });
+
+    it("con la vista vacía no hay qué corregir: se propone el diagrama", async () => {
+      const mcp = mcpDeVista(null);
+      const deps = depsDe(mcp, { generarDiagrama: vi.fn().mockResolvedValue(MERMAID_MVC) });
+      await runBuilderAgent({ ...baseVista, message: "usar ECS con fargate y postgres", vista: vista(mcp), deps });
+
+      expect(deps.refinarDiagrama).not.toHaveBeenCalled();
+      expect(deps.generarDiagrama).toHaveBeenCalledTimes(1);
+      expect(cuantosElementos(mcp.estado.graph)).toBeGreaterThan(0);
+    });
+  });
+
+  /**
+   * #806: un CLI agéntico ve el menú, busca las herramientas entre las suyas y
+   * contesta que no las tiene. Eso no es una pregunta para el humano.
+   */
+  describe("el modelo que dice «no tengo las herramientas» no llega al humano (#806)", () => {
+    const QUEJA =
+      '{"pregunta":"No tengo disponibles las herramientas de Processflow Architect en esta sesión, así que no puedo inspeccionar ni modificar la vista. ¿Podés habilitarlas o iniciar la sesión de Processflow?","opciones":["Habilitar Processflow","Dejarlo para después"]}';
+
+    it("se le explica una vez que las ejecuta la app y la corrida sigue", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const generate = vi.fn().mockResolvedValueOnce(QUEJA).mockResolvedValueOnce('{"final":"No había nada que cambiar."}');
+      const r = await runBuilderAgent({
+        ...baseVista,
+        message: "ordená las vistas del proyecto",
+        deps: { listTools: async () => TOOLS_VISTA, callTool: mcp.callTool, generate, generarDiagrama: vi.fn() },
+      });
+
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(generate.mock.calls[1][0]).toContain("las ejecuta LA APP");
+      expect(r.state.pregunta?.texto ?? "").not.toMatch(/herramientas/);
+      expect(r.reply).not.toMatch(/Habilitar/);
+    });
+
+    it("si insiste, termina diciendo qué pasó en vez de mostrar botones que no llevan a nada", async () => {
+      const mcp = mcpDeVista(vistaConMvc());
+      const generate = vi.fn().mockResolvedValue(QUEJA);
+      const r = await runBuilderAgent({
+        ...baseVista,
+        message: "ordená las vistas del proyecto",
+        deps: { listTools: async () => TOOLS_VISTA, callTool: mcp.callTool, generate, generarDiagrama: vi.fn() },
+      });
+
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(r.state.pregunta).toBeUndefined();
+      expect(r.reply).toMatch(/no siguió el protocolo/);
+      expect(mcp.llamadas.filter((l) => l !== "get_app_state")).toEqual([]);
+    });
   });
 });

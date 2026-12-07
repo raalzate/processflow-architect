@@ -101,8 +101,34 @@ componente / hook (useAi)
 - **`builder-intent.ts` / `builder-creative.ts` / `builder-editor.ts`** — los **dos modos**
   del constructor (feature 015). El bucle ReAct encadenaba una llamada por turno y con el
   motor local eso no alcanza para crear un diagrama (63 pasos y lienzo vacío, medido):
-  - `builder-intent.ts` clasifica el pedido —`creativo` · `editor` · `ambiguo`— mirando el
-    **verbo**, sin gastar una inferencia. El modo elegido y su motivo van a la traza.
+  - `builder-intent.ts` clasifica el pedido —`creativo` · `editor` · `consulta` · `ambiguo`—
+    mirando primero la **forma** de la frase (saludo, cortesía, verbo de explicación, duda,
+    interrogativo, signo de pregunta, sujeto al frente) y recién después el **verbo**, sin
+    gastar una inferencia. El orden va de la señal más segura a la más floja porque el error
+    caro es uno: escribir sobre el lienzo cuando sólo se preguntó (#800). Una `consulta`
+    («¿para qué dos ALB?») la responde la `AiTask` `builder-answer` con la vista en Mermaid y
+    el hilo reciente, sin herramientas. Lo que la frase sola no decide («¿y si agregamos una
+    caché?», «hacelo») queda `ambiguo` y lo desempata el modelo (`builder-intent`, otra
+    `AiTask`); sólo si tampoco decide se pregunta, con «Sólo responder» como primera salida.
+    El modo elegido y su motivo —regla, modelo o humano— van a la traza.
+    **Cómo se mide:** `src/lib/ai/__tests__/intent-bank.ts` es un banco de frases etiquetadas
+    más una reserva que no se afina; en el gate exigen cero preguntas clasificadas como
+    escritura (y cero pedidos contestados como charla) y un piso de acierto exacto.
+    `npm run eval:intent -- --cli codex` mide en vivo, fuera del gate, el desempate del
+    modelo, consultas de punta a punta y correcciones de punta a punta (`--correcciones`
+    corre sólo esas).
+    La quinta intención es `refinar` (#806): **retroalimentación sobre lo que ya está
+    dibujado** —«para esa vista usar ECS con Fargate y Postgres», «mejor con Aurora», «no,
+    que la base sea…»—. La `AiTask` `refine-diagram` recibe el diagrama actual en Mermaid,
+    el hilo y la corrección, y devuelve la vista completa ya corregida conservando lo que no
+    se tocó. Se aplica directo (lo decidió el humano: ida y vuelta rápida), la respuesta
+    cuenta qué se agregó y qué se quitó, y la corrida ofrece «Deshacer». Un cambio del modo
+    `editor` que no es una operación de un paso («cambiá la base a Postgres», «agregá una
+    caché entre A y B») también se atiende así, en vez de caer al bucle de herramientas;
+    borrar no: lo destructivo sigue por el camino que confirma. Y si en ese bucle el modelo
+    contesta que «no tiene las herramientas» —un CLI agéntico las busca entre las suyas—,
+    se le explica una vez que las ejecuta la app y, si insiste, la corrida termina diciendo
+    qué pasó: nunca llega al humano como una pregunta con botones.
   - `builder-creative.ts` resuelve «hacéme un diagrama de X» en **una** inferencia: le
     muestra al modelo lo que ya hay en **Mermaid**, recibe el Mermaid completo y lo
     convierte con `fromMermaid`. Un solo reintento con los hallazgos; nunca publica un

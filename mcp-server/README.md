@@ -8,6 +8,7 @@ fuente, lo valida, te lo muestra para revisión y lo lleva al lienzo. Con la app
 
 Todo corre en tu máquina. El servidor no llama a ningún servicio externo.
 
+- **¿Primera vez?** [Tutorial paso a paso](TUTORIAL.md): del arnés conectado al primer diagrama en vivo.
 - [Cómo conectarse](#cómo-conectarse) — tres modos; elegí por la tabla.
 - [El agente en vivo](#el-agente-en-vivo-cursor-y-pantalla) — cursor, pantalla, edición del lienzo.
 - [Herramientas](#herramientas) — el catálogo completo, por fase.
