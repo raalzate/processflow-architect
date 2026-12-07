@@ -1260,8 +1260,11 @@ export class CollaborationEngine {
       this.emit(room);
     }
   }
-  private async performSync(room: Room) {
+  private async performSync(room: Room, reconectado = false): Promise<void> {
     room.syncing = true;
+    // ¿Se va a usar una conexión que ya estaba abierta? Si el otro lado la cerró y
+    // este todavía no lo registró, el fallo que sigue no dice nada de la sala (#810).
+    const reutilizada = !!room.connection && room.connection.closeReason() === null;
     try {
       if (!room.status.saved)
         throw new Error("El guardado está detenido. Exporta la recuperación antes de reconectar.");
@@ -1351,9 +1354,19 @@ export class CollaborationEngine {
     } catch (error) {
       await room.pathWatch?.stop();
       room.pathWatch = undefined;
-      room.failures++;
       this.closePresenceStream(room.connection); room.connection?.close(BigInt(1), []);
       room.connection = undefined;
+      // La conexión reutilizada ya estaba muerta (#810): el anfitrión la cierra al
+      // revocar, y si el invitado sincroniza antes de enterarse, el error de
+      // transporte tapaba el motivo real y demoraba la purga. Una reconexión, una
+      // sola, le deja al anfitrión decir qué pasó.
+      const transporte = /ConnectionLost|ApplicationClose|closed by peer|connection closed/i.test(
+        error instanceof Error ? error.message : String(error),
+      );
+      if (reutilizada && transporte && !reconectado && !room.disposed && !this.closed) {
+        return await this.performSync(room, true);
+      }
+      room.failures++;
       room.status.connected = false;
       room.status.participants = undefined;
       room.status.peers = 1;
