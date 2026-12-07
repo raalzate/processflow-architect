@@ -81,7 +81,7 @@
       <div class="cifra"><b>1 modelo</b><span>hasta 50 vistas derivadas</span></div>
       <div class="cifra"><b>5 notaciones</b><span>DDD · BPMN · C4 · UML · MER</span></div>
       <div class="cifra"><b>0 bytes</b><span>salen de tu equipo en modo local</span></div>
-      <div class="cifra"><b>MCP</b><span>Claude Code diseña, la app pinta</span></div>
+      <div class="cifra"><b>MCP</b><span>tu agente edita en vivo, con su cursor</span></div>
       <div class="cifra"><b>Mermaid · MD · PDF</b><span>lo que sale, vive en el repo</span></div>
     </div>
   </div>
@@ -127,7 +127,7 @@
       </article>
       <article class="paso">
         <h3>Traé el material</h3>
-        <p>Modelás a mano en el lienzo, o conectás Claude Code por MCP y le pedís que construya el modelo desde tus documentos o tu repo y lo exporte al lienzo.</p>
+        <p>Modelás a mano en el lienzo, o conectás tu agente (Claude Code, Codex o Antigravity) por MCP y le pedís que construya el modelo desde tus documentos o tu repo: lo ves editar en vivo sobre el lienzo.</p>
       </article>
       <article class="paso">
         <h3>Derivá, preguntá, exportá</h3>
@@ -206,12 +206,20 @@
 
       <figure class="toma">
         <figcaption>
-          <h3>Claude Code construye, la app pinta</h3>
+          <h3>Tu agente trabaja en el lienzo como un colaborador más</h3>
           <p>
-            La guía del puente MCP viene dentro de la app. Claude Code o Codex leen tus documentos
-            o tu repo, arman el modelo y lo exportan al lienzo; vos corregís lo que la máquina leyó mal.
-            Y si ya tenés diagramas en Mermaid, «Importar Mermaid…» los redibuja con el layout de la app
-            y te dice qué entró y qué no.
+            Claude Code, Codex o Antigravity se conectan por MCP y editan en vivo: en el lienzo aparece
+            su cursor con nombre y una nota de lo que hace, y se resalta la caja que toca. En una sala
+            compartida lo ven todos. El agente puede pedir una captura de la ventana completa, tal como
+            la ves vos, para comprobar lo que acaba de hacer.
+          </p>
+          <p>
+            La conexión es directa: el MCP arranca desde cualquier carpeta y trabaja sobre tus proyectos
+            aunque la app esté cerrada; si está abierta, se enlaza a ella. La guía y el bloque de conexión
+            de cada arnés vienen dentro de la app, y el
+            <a href="https://github.com/raalzate/processflow-architect/blob/main/mcp-server/TUTORIAL.md">tutorial paso a paso</a>
+            está en el repo. Y si ya tenés diagramas en
+            Mermaid, «Importar Mermaid…» los redibuja con el layout de la app y te dice qué entró y qué no.
           </p>
           <p class="detalle">El documento fuente viaja dentro del proyecto: la cita de una caja resuelve al fragmento exacto que la originó.</p>
           <a class="ampliar" href="img/04-mcp.png">Ver la captura a tamaño completo</a>
@@ -300,9 +308,14 @@
         <p>Y cada ficha tiene su propio <strong>agente</strong>: conversás sobre la caja abierta con la IA de la app o con tu Claude Code, que lee la ficha, puede leer una carpeta que le adjuntes, te muestra su propuesta y, cuando la aprobás, completa la especificación, las tecnologías y las referencias de la caja. Sólo toca esa caja: nada que borre.</p>
       </article>
       <article class="ventaja">
+        <p class="clave">Conversable</p>
+        <h3>Le corregís la vista hablando</h3>
+        <p>El Constructor del chat recibe retroalimentación sobre lo dibujado: «para esa vista usar ECS con Fargate y Postgres», «sin el ALB interno». Actualiza la vista, te cuenta qué agregó, qué quitó y qué relaciones cambiaron, y deja «Deshacer» a un clic. Si lo que hacés es una pregunta («¿para qué dos ALB?»), contesta la razón de diseño sin tocar el lienzo.</p>
+      </article>
+      <article class="ventaja">
         <p class="clave">Interoperable</p>
         <h3>Entra por MCP, sale como texto</h3>
-        <p>Claude Code y Codex construyen el modelo desde tus documentos o tu código, o entra un Mermaid que ya tenías. De vuelta salen Mermaid, Markdown estructurado, PDF y una página HTML autocontenida con presets para documento, lámina 16:9 o impresión A4: cosas que viven en el repo y se revisan en un PR.</p>
+        <p>Tu agente construye el modelo desde tus documentos o tu código, con la app abierta o cerrada, o entra un Mermaid que ya tenías. De vuelta salen Mermaid, Markdown estructurado, PDF y una página HTML autocontenida con presets para documento, lámina 16:9 o impresión A4: cosas que viven en el repo y se revisan en un PR.</p>
       </article>
       <article class="ventaja">
         <p class="clave">Marca</p>
