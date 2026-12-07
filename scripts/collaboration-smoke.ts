@@ -289,10 +289,16 @@ async function run() {
     ok(await host.command({ type: "revoke", fileId: "host-project", memberId: member.id }));
     const revoked = ok(await viewer.command({ type: "retry", fileId: "reader" }));
     assert.equal(revoked.status!.state, "offline");
-    assert.match(revoked.status!.error ?? "", /revocada/);
-    const reconnectDenied = ok(await viewer.command({ type: "retry", fileId: "reader" }));
-    assert.equal(reconnectDenied.status!.state, "offline");
-    assert.match(reconnectDenied.status!.error ?? "", /revocada/);
+    assert.match(revoked.status!.error ?? "", /revocado/i);
+    // Desde #756 la copia del invitado es un préstamo: la revocación la PURGA. Reintentar
+    // ya no encuentra una sala que negar —no hay copia que reconectar—, y eso es lo que
+    // prueba que el acceso no vuelve (#801).
+    await eventually(
+      async () => (await viewer.command({ type: "retry", fileId: "reader" })).error !== undefined,
+      "the revoked copy is purged",
+    );
+    const reconnectDenied = await viewer.command({ type: "retry", fileId: "reader" });
+    assert.match(reconnectDenied.error ?? "", /no está vinculado/);
     console.log("PASS: revocation is enforced on authenticated reconnect");
     await host.diskFault(true);
     const beforeFault = await state(guest, "guest-project"),
