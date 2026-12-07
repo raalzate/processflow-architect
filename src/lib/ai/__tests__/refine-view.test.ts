@@ -111,6 +111,38 @@ describe("runCreative en modo refinar", () => {
     expect(aplicar.mock.calls[0][2]).toEqual({ quita: false });
   });
 
+  /** #808: Codex devolvía el diagrama tal cual, sin la corrección, y la corrida se rendía al primer intento. */
+  const IGUAL = [
+    "flowchart LR",
+    '  app["Servicio de pedidos<br><i>Contenedor</i>"]',
+    '  db[("Base de datos<br><i>Base de Datos</i>")]',
+    '  app -->|"lee y escribe"| db',
+  ].join("\n");
+
+  it("si el modelo devuelve el diagrama igual, se le dice y se reintenta una vez (#808)", async () => {
+    const refinar = vi.fn().mockResolvedValueOnce(IGUAL).mockResolvedValueOnce(CORREGIDO);
+    const aplicar = vi.fn().mockResolvedValue({ ok: true, texto: "ok" });
+    const r = await runCreative({ pedido: "usar postgres", vista: vista(), refinar: {} }, { generar: vi.fn(), refinar, aplicar });
+
+    expect(refinar).toHaveBeenCalledTimes(2);
+    expect(refinar.mock.calls[0][0].hallazgos).toBeUndefined();
+    expect(refinar.mock.calls[1][0].hallazgos?.join(" ")).toMatch(/IGUAL/);
+    expect(r.kind).toBe("listo");
+    expect(aplicar).toHaveBeenCalledTimes(1);
+    // El aviso del reintento era para el modelo: no se le cuenta al humano como pendiente.
+    if (r.kind === "listo") expect(r.reply).not.toMatch(/IGUAL|Quedó por revisar/);
+  });
+
+  it("si el segundo intento también vuelve igual, no toca la vista y lo dice (#808)", async () => {
+    const refinar = vi.fn().mockResolvedValue(IGUAL);
+    const aplicar = vi.fn();
+    const r = await runCreative({ pedido: "usar postgres", vista: vista(), refinar: {} }, { generar: vi.fn(), refinar, aplicar });
+
+    expect(refinar).toHaveBeenCalledTimes(2);
+    expect(aplicar).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ kind: "error", reply: expect.stringMatching(/no toqué la vista/) });
+  });
+
   it("si la app rechaza el cambio, se informa y no se da por hecho", async () => {
     const aplicar = vi.fn().mockResolvedValue({ ok: false, texto: "la vista está bloqueada" });
     const r = await runCreative({ pedido: "mejor con postgres", vista: vista(), refinar: {} }, { generar: vi.fn(), refinar: async () => CORREGIDO, aplicar });
@@ -140,6 +172,9 @@ describe("refineDiagramTask", () => {
     expect(prompt).toContain("AGENTE: Listo: publiqué tres capas.");
     expect(prompt).toMatch(/queda IGUAL/);
     expect(prompt).toContain("<i>Tipo</i>");
+    // #808: una tecnología sin tipo propio va en el nombre; devolverlo igual es no haberlo hecho.
+    expect(prompt).toMatch(/en el NOMBRE/);
+    expect(prompt).toMatch(/DISTINTO del actual/);
     // Un CLI agéntico no tiene que salir a buscar herramientas para esto.
     expect(system).toMatch(/No tenés herramientas ni hace falta/);
   });

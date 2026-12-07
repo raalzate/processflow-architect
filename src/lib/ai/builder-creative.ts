@@ -299,6 +299,18 @@ export async function runCreative(
       hallazgos = ["El diagrama propuesto no tiene ningún elemento."];
       continue;
     }
+    // Una corrección que vuelve IGUAL no se aplicó (#808): el modelo no supo dónde
+    // escribirla. Se le dice una vez; el aviso es para él, no un pendiente del humano.
+    if (corrige && !hallazgos.length && sinCambios(cambiosDeVista(input.vista.graph!, toGraphData(model)))) {
+      if (intento === 0) {
+        hallazgos = [
+          "El diagrama que devolviste es IGUAL al actual: la corrección no se aplicó. " +
+            "Hacela visible: cambiá el nombre de las cajas afectadas, o agregá, quitá o reconectá lo que corresponda.",
+        ];
+        continue;
+      }
+      hallazgos = [];
+    }
     if (!hallazgos.length) break;
   }
 
