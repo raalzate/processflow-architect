@@ -36,7 +36,7 @@ export interface BuilderOption {
   id: string;
   label: string;
   /** Pista para la UI. Sin esto, elegir sólo devuelve el id al agente. */
-  accion?: "abrir-ajustes-ia" | "cancelar" | "deshacer" | "conservar";
+  accion?: "abrir-ajustes-ia" | "cancelar" | "deshacer" | "conservar" | "seguir-disposicion";
   /** Texto de apoyo bajo la opción (por qué elegirla). */
   detalle?: string;
 }
@@ -97,6 +97,8 @@ export interface BuilderRunState {
    * después: un respaldo tardío ya trae los cambios.
    */
   respaldo?: { vista?: string; graph?: GraphData | null; vistas: string[] };
+  /** Ronda del agente de disposición en curso: «seguir mejorando» sube la profundidad (031). */
+  disposicion?: { ronda: number };
 }
 
 /**
@@ -694,6 +696,12 @@ export function planDeshacer(state: BuilderRunState): BuilderCall[] {
       tool: "set_view_graph",
       args: { graph: JSON.stringify(r.graph), view: r.vista, allowRemovals: true },
     });
+  }
+  // Un reacomodo no se deshace reemplazando la vista: la fusión conserva la
+  // posición vigente de cada caja. Se repone la geometría tal cual (031).
+  const reacomodo = state.pasos.some((p) => p.ok && p.tool === "arrange_view" && enLaVistaAbierta(p, r.vista));
+  if (r.vista && cuantosElementos(r.graph) > 0 && reacomodo) {
+    plan.push({ tool: "arrange_view", args: { restore: JSON.stringify(r.graph), view: r.vista } });
   }
   for (const name of pestanasCreadas(state)) plan.push({ tool: "delete_view", args: { name } });
   return plan;

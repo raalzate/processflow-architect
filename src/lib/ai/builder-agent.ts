@@ -58,7 +58,8 @@ import type { VistaConocida } from "../mcp/app-actions";
 import type { GraphData } from "../types";
 import type { NotationId } from "../notations";
 import { tiposDeNotaciones } from "../multi-notation";
-import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, pideDisposicion, type Intencion } from "./builder-intent";
+import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, pideDisposicion, pideTrazo, type Intencion } from "./builder-intent";
+import { laneNames, laneSummary } from "../mcp/arrange";
 import { planEditorCall } from "./builder-editor";
 import {
   runCreative,
@@ -69,7 +70,7 @@ import {
   type CreativeResult,
   type DetallePendiente,
 } from "./builder-creative";
-import { builderAnswerTask, creativeDiagramTask, intentTask, refineDiagramTask } from "./tasks";
+import { builderAnswerTask, creativeDiagramTask, intentTask, orderLanesTask, refineDiagramTask } from "./tasks";
 import { hostBridge } from "@/lib/host-bridge";
 import { seccionDeDocumentos, type DocumentoDeContexto } from "./builder-documentos";
 
@@ -111,6 +112,11 @@ export interface BuilderDeps {
   ) => Promise<string>;
   /** ¿Hay un CLI (Claude Code / Codex) que razone por el constructor? (#666) */
   cliDisponible: () => boolean;
+  /** Orden de los grupos por su lectura natural, como «Organizar → Sugerir con IA» (031). */
+  sugerirOrden?: (
+    input: Parameters<NonNullable<typeof orderLanesTask.buildPrompt>>[0],
+    ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
+  ) => Promise<string[]>;
 }
 
 export interface BuilderAgentInput {
@@ -198,6 +204,8 @@ export const defaultBuilderDeps: BuilderDeps = {
     return r.output;
   },
   cliDisponible: () => cliAvailable(),
+  // Tarea ligera: devuelve NOMBRES en orden, nunca coordenadas; la medida decide si se usa.
+  sugerirOrden: async (input, ctx) => (await route(orderLanesTask, input, ctx)).output,
 };
 
 const SYSTEM = [
@@ -685,10 +693,7 @@ export async function despachar(
   // Pedido de GEOMETRÍA («mejorá los óvalos»): lo resuelve el lienzo, no el
   // modelo. Refinar devolvía la misma estructura y no tocaba nada (#815).
   if (!forzado && pideDisposicion(input.message) && cuantosElementos(input.vista.graph) > 0) {
-    paso({ type: "decision", content: "Modo disposición: pide ordenar la geometría del lienzo; se resuelve sin el modelo." });
-    const r = await deps.callTool("arrange_view", {});
-    paso({ type: "observation", content: r.texto });
-    return { reply: r.ok ? r.texto : `No pude ordenar la vista: ${r.texto}`, steps, state: startRun() };
+    return disponer(input, deps, steps, paso, startRun(), 1);
   }
   const resumen = resumenDeVista(input);
   const intencion = classifyIntent(input.message, resumen);
@@ -1025,6 +1030,10 @@ export async function answerBuilderAgent(
   // Deshacer no piensa: repone lo guardado, sin modelo de por medio (#666). Se
   // reconoce por `accion`, que sólo pone el arnés: un id lo puede inventar el modelo.
   if (eleccion.accion === "deshacer") return deshacer(estado, deps, steps, paso);
+  if (eleccion.accion === "seguir-disposicion") {
+    const ronda = (estado.disposicion?.ronda ?? 1) + 1;
+    return conDeshacer(await disponer(pedido, deps, steps, paso, state, ronda), estado.respaldo);
+  }
   if (eleccion.accion === "conservar") {
     return { reply: "Listo: el lienzo queda como lo dejó la corrida.", steps, state: { ...state, respaldo: undefined } };
   }
@@ -1052,6 +1061,93 @@ export async function answerBuilderAgent(
     message: `${input.message}\n\n[Respuesta del humano a «${pregunta?.texto ?? ""}»: ${eleccion.label}]`,
   };
   return conDeshacer(await bucle(conRespuesta, deps, tools, state, steps), respaldo);
+}
+
+/**
+ * El agente de DISPOSICIÓN (031). Un pedido de geometría no lo resuelve el
+ * modelo —refinar devuelve la misma estructura—: lo resuelve el lienzo, que
+ * prueba hipótesis, las mide y adopta lo que baja los cruces. Cada hipótesis
+ * cerrada es un paso del razonamiento; al final el humano acepta, pide otra
+ * ronda o deshace.
+ */
+async function disponer(
+  input: BuilderAgentInput,
+  deps: BuilderDeps,
+  steps: AgentStep[],
+  paso: (s: AgentStep) => void,
+  estado: BuilderRunState,
+  ronda: number
+): Promise<BuilderAgentResult> {
+  const trazo = ronda === 1 ? pideTrazo(input.message) : null;
+  if (trazo) {
+    paso({ type: "decision", content: "Modo disposición: pide un trazo para las relaciones; lo aplica el lienzo, sin el modelo." });
+    const state = await ejecutar({ tool: "arrange_view", args: { routing: trazo } }, deps, estado, paso);
+    const ultimo = state.pasos[state.pasos.length - 1];
+    const texto = ultimo.texto.replace(/^✅\s*/, "");
+    return { reply: ultimo.ok ? texto : `No pude cambiar el trazo: ${texto}`, steps, state };
+  }
+
+  paso({
+    type: "decision",
+    content:
+      ronda === 1
+        ? "Modo disposición: es un pedido de geometría. Pruebo disposiciones, orden de grupos, intercambios y trazo, mido cada hipótesis y me quedo con lo que baja los cruces."
+        : `Modo disposición, ronda ${ronda}: sigo desde la disposición actual con movimientos más amplios.`,
+  });
+
+  // El orden de grupos lo sugiere la IA (sólo nombres); la medida decide si sirve.
+  let laneOrder: string[] | undefined;
+  const graph = input.vista?.graph;
+  if (ronda === 1 && graph && deps.sugerirOrden) {
+    const bandas = laneNames(graph);
+    if (bandas.length >= 2) {
+      try {
+        laneOrder = await deps.sugerirOrden(
+          { bandas, resumen: laneSummary(graph), notation: input.vista?.notation },
+          { mode: input.mode, provider: input.provider, model: input.model }
+        );
+        paso({ type: "observation", content: `La IA sugiere leer los grupos así: ${laneOrder.join(" → ")}. Lo pruebo como una hipótesis más.` });
+      } catch (e: any) {
+        paso({ type: "observation", content: `Sigo sin el orden de grupos: ${e?.message ?? e}` });
+      }
+    }
+  }
+
+  const call: BuilderCall = {
+    tool: "arrange_view",
+    args: { depth: "design", round: ronda, ...(laneOrder?.length ? { laneOrder } : {}) },
+  };
+  paso({ type: "action", tool: call.tool, content: `${call.tool}(${JSON.stringify(call.args)})` });
+  let obs: { ok: boolean; texto: string };
+  try {
+    obs = await deps.callTool(call.tool, call.args);
+  } catch (e: any) {
+    obs = { ok: false, texto: String(e?.message ?? e) };
+  }
+  if (!obs.ok) {
+    paso({ type: "observation", content: obs.texto.slice(0, 600) });
+    return { reply: `No pude diseñar la disposición: ${obs.texto}`, steps, state: applyObservation(estado, call, obs) };
+  }
+  // Una hipótesis por paso: el informe entero no entra en una observación.
+  const [cabeza, ...hipotesis] = obs.texto.replace(/^✅\s*/, "").split("\n");
+  paso({ type: "observation", content: cabeza });
+  for (const h of hipotesis) paso({ type: "observation", content: h });
+
+  const mejoro = cabeza.startsWith("Diseñé");
+  // Sin mejora en la primera ronda no hubo cambio: nada que aceptar ni deshacer.
+  if (!mejoro && ronda === 1) return { reply: cabeza, steps, state: estado };
+  const state = { ...applyObservation(estado, call, obs), disposicion: { ronda } };
+  const opciones: BuilderOption[] = [
+    { id: "aceptar", label: "Aceptar", accion: "conservar" },
+    ...(mejoro
+      ? [{ id: "seguir-disposicion", label: "Seguir mejorando", accion: "seguir-disposicion" as const, detalle: "Otra ronda más profunda desde esta disposición." }]
+      : []),
+    { id: "deshacer", label: "Deshacer", accion: "deshacer", detalle: "Vuelve exacto a la geometría de antes." },
+  ];
+  const reply = mejoro
+    ? `${cabeza}\n\nEn el razonamiento está cada hipótesis que probé y por qué la adopté o la descarté.`
+    : `${cabeza}\n\nEsta es la mejor disposición que encuentro con estos movimientos.`;
+  return { reply, steps, state: askUser(state, { texto: mejoro ? "¿Te sirve así?" : "¿Lo dejo así?", opciones }) };
 }
 
 /** Repone la vista abierta y quita las pestañas creadas, según el respaldo. */

@@ -3718,10 +3718,27 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
       {
         title: "Ordenar la disposición de una vista",
         description:
-          "Ordena la GEOMETRÍA de una vista sin tocar su estructura: ajusta cada contenedor a sus elementos (los óvalos, para que nada quede afuera), separa contenedores encimados y reubica las cajas encimadas. Lo que no estorba no se mueve. Usala para «mejorá los óvalos», «ordená el lienzo», «se enciman»: set_view_graph no puede, conserva la posición vieja de cada caja.",
-        inputSchema: { ...vista },
+          "Ordena la GEOMETRÍA de una vista sin tocar su estructura. Sin parámetros: ajusta cada contenedor a sus elementos (los óvalos, para que nada quede afuera), separa contenedores encimados y reubica las cajas encimadas; lo que no estorba no se mueve. Con depth \"design\" corre el agente de disposición: prueba cada disposición, el orden de grupos (laneOrder), intercambios de grupos y de cajas y el trazo de las relaciones, mide cada hipótesis y adopta sólo lo que baja los cruces; devuelve la medida antes → después y cada hipótesis cerrada (✓/✗). round 2, 3… sigue mejorando desde lo actual. Con routing cambia el trazo de TODAS las relaciones (recta, curva, escalonada). Con restore (GraphData en JSON) repone exactamente esa geometría: es como se deshace un reacomodo. Usala para «mejorá las líneas», «se cruzan», «ordená el lienzo», «poné las líneas escalonadas»: set_view_graph no puede, conserva la posición vieja de cada caja.",
+        inputSchema: {
+          depth: z.enum(["local", "design"]).optional().describe("design ⇒ agente de disposición con hipótesis medidas."),
+          round: z.number().int().min(1).max(5).optional().describe("Ronda de «seguir mejorando» (con depth design)."),
+          laneOrder: z.array(z.string()).optional().describe("Orden de los grupos de primer nivel, por nombre."),
+          routing: z.enum(["straight", "curved", "orthogonal"]).optional().describe("Trazo de todas las relaciones."),
+          restore: z.string().optional().describe("GraphData en JSON cuya geometría se repone (deshacer)."),
+          ...vista,
+        },
       },
-      async ({ view }) => editar({ kind: "arrange", view })
+      async ({ view, depth, round, laneOrder, routing, restore }) => {
+        let previo: GraphData | undefined;
+        if (restore !== undefined) {
+          try {
+            previo = JSON.parse(restore);
+          } catch (e: any) {
+            return fail(`restore no es JSON válido: ${String(e?.message ?? e)}`);
+          }
+        }
+        return editar({ kind: "arrange", view, depth, round, laneOrder, routing, restore: previo });
+      }
     );
 
     server.registerTool(

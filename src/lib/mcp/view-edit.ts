@@ -16,6 +16,10 @@
  */
 
 import { organizarVista } from "../layout/agente/organizar";
+import { disenarDisposicion, informeDeDiseno } from "../layout/agente/disenador";
+import { copiarGeometria, trazarVista, type Trazo } from "../layout/agente/geometria-grafo";
+import { conTamanos } from "../layout/agente/ordenar";
+import type { AgentTarget } from "./agent-presence";
 import type { GraphData, GraphLink, GraphNode } from "../types";
 import type { ElementMetadata } from "../element-metadata";
 import { isNotationContainer, type NotationId } from "../notations";
@@ -107,11 +111,33 @@ export type ViewEdit =
    * borra la que hubiera, igual que en la ficha.
    */
   | { kind: "set-spec"; name: string; spec: unknown; merge?: boolean }
-  /** Ordenar la GEOMETRÍA sin tocar la estructura (#815): contenedores y cajas encimadas. */
-  | { kind: "arrange" };
+  /**
+   * Ordenar la GEOMETRÍA sin tocar la estructura. Sin más, ajusta contenedores
+   * y cajas encimadas (#815). Con `depth: "design"` corre el agente de
+   * disposición: hipótesis medidas y cerradas (031); `round` > 1 es «seguir
+   * mejorando». `routing` cambia el trazo de toda la vista; `restore` repone la
+   * geometría de un grafo dado (deshacer exacto).
+   */
+  | {
+      kind: "arrange";
+      depth?: "local" | "design";
+      round?: number;
+      laneOrder?: string[];
+      routing?: Trazo;
+      restore?: GraphData;
+    };
+
+/** Como lo nombra el menú Relaciones → Toda la vista. */
+const NOMBRE_TRAZO: Record<Trazo, string> = { straight: "rectas", curved: "curvas", orthogonal: "escalonadas" };
 
 export type ViewEditResult =
-  | { ok: true; graph: GraphData; message: string }
+  | {
+      ok: true;
+      graph: GraphData;
+      message: string;
+      /** Recorrido del cursor que decidió la propia edición; si falta, la app lo deriva. */
+      paradas?: AgentTarget[];
+    }
   | { ok: false; error: string };
 
 /** Campos por NODO que `DiagramModel` no representa y hay que devolver desde el previo. */
@@ -384,6 +410,30 @@ export function applyViewEdit(
   notation: NotationId | readonly NotationId[]
 ): ViewEditResult {
   const notaciones = listaDeNotaciones(notation);
+  if (edit.kind === "arrange" && edit.restore) {
+    return { ok: true, graph: copiarGeometria(actual, edit.restore), message: "Repuse la geometría anterior de la vista.", paradas: [] };
+  }
+  if (edit.kind === "arrange" && edit.routing) {
+    const r = trazarVista(actual, edit.routing);
+    return {
+      ok: true,
+      graph: r.graph,
+      message: r.cambiadas
+        ? `Dejé ${NOMBRE_TRAZO[edit.routing]} ${r.cambiadas} relación(es) de la vista.`
+        : `Las relaciones de la vista ya eran ${NOMBRE_TRAZO[edit.routing]}.`,
+      paradas: [],
+    };
+  }
+  if (edit.kind === "arrange" && edit.depth === "design") {
+    const modelo = conTamanos(fromGraphData(actual, notaciones[0]), notaciones[0]);
+    const d = disenarDisposicion(modelo, notaciones[0], { profundidad: edit.round, laneOrder: edit.laneOrder });
+    return {
+      ok: true,
+      graph: d.mejoro ? copiarGeometria(actual, toGraphData(d.model)) : actual,
+      message: informeDeDiseno(d),
+      paradas: d.paradas,
+    };
+  }
   if (edit.kind === "arrange") {
     const o = organizarVista(actual, notaciones[0]);
     return {

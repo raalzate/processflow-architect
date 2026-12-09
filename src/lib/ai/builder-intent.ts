@@ -514,15 +514,31 @@ export function nombreLibre(nombre: string, existentes: readonly string[]): stri
  * así que el Constructor lo atiende con `arrange_view`, sin inferencia.
  */
 export function pideDisposicion(mensaje: string): boolean {
-  const t = mensaje
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "");
-  const SINTOMA = /\b(encim\w*|superpuest\w*|amontonad\w*|desordenad\w*|desorden|apretad\w*|se salen|no caben|se ve(n)? (feo|mal|raro))\b/;
-  const VERBO = /\b(orden(a|ar|alo|ala|en)?|organiz\w*|acomod\w*|reacomod\w*|aline\w*|distribu\w*|espaci\w*|ajust\w*|mejor(a|ar|alo|ala|en)?|arregl\w*|centr(a|ar)|separ\w*|agrand\w*|achic\w*)\b/;
-  const GEOMETRIA = /\b(ovalo\w*|elipse\w*|contenedor\w*|cajas?|lineas?|flechas?|disposicion|layout|lienzo|espacio\w*|posicion\w*|tamano\w*|margen\w*|capas?|bandas?|carril\w*)\b/;
+  const t = plano(mensaje);
+  // Cruces y enredos son el síntoma más común y no nombran un verbo de orden:
+  // «se cruzan líneas, evitar eso» iba a refinar y volvía igual (031).
+  const SINTOMA = /\b(encim\w*|superpuest\w*|amontonad\w*|desordenad\w*|desorden|apretad\w*|se salen|no caben|se ve(n)? (feo|mal|raro)|cruz\w*|cruce\w*|crucen|enredad\w*|enred\w*|marana)\b/;
+  const VERBO = /\b(orden(a|ar|alo|ala|en)?|organiz\w*|acomod\w*|reacomod\w*|aline\w*|distribu\w*|espaci\w*|ajust\w*|mejor\w*|arregl\w*|centr(a|ar)|separ\w*|agrand\w*|achic\w*|optimiz\w*)\b/;
+  const GEOMETRIA = /\b(ovalo\w*|elipse\w*|contenedor\w*|cajas?|lineas?|flechas?|disposicion|layout|lienzo|espacio\w*|posicion\w*|tamano\w*|margen\w*|capas?|bandas?|carril\w*|geometri\w*|diseno)\b/;
+  if (pideTrazo(mensaje)) return true;
   if (SINTOMA.test(t)) return true;
   // «ordená» / «organizá» sueltos ya hablan del lienzo; los demás verbos necesitan un sustantivo de geometría.
   if (/^\s*(orden(a|ar|alo|ala)|organiz\w*|acomod\w*|reacomod\w*)\b(?!.*\b(en|por) (contexto|agregado|dominio)s?\b)/.test(t)) return true;
   return VERBO.test(t) && GEOMETRIA.test(t) && !/\b(agreg|anad|crea|quita|borra|elimina|renombr)\w*/.test(t);
+}
+
+/** El trazo de las relaciones, como el menú Relaciones → Toda la vista. */
+export type Trazo = "straight" | "curved" | "orthogonal";
+
+/**
+ * ¿Pide un TRAZO para las relaciones? «poné las líneas escalonadas», «usá
+ * curvas» (031). Lo atiende el lienzo, sin modelo. `null` si no nombra uno.
+ */
+export function pideTrazo(mensaje: string): Trazo | null {
+  const t = plano(mensaje);
+  if (/\b(escalonad\w*|ortogonal\w*|angulo recto|en escalera)\b/.test(t)) return "orthogonal";
+  const deLineas = /\b(lineas?|flechas?|relacion\w*|aristas?|conexion\w*|trazos?)\b/.test(t);
+  if (/\bcurv\w*/.test(t) && (deLineas || /\bcurvas\b/.test(t))) return "curved";
+  if (deLineas && /\b(rectas?|derechas?)\b/.test(t)) return "straight";
+  return null;
 }
