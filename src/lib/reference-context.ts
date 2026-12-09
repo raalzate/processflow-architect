@@ -3,7 +3,8 @@
 //
 // Documentos que el usuario sube (o pega) para que la IA LOCAL los use como
 // referencia de dominio al SUGERIR nombres, descripciones, tipos y etiquetas en
-// el diseñador. No tiene nada que ver con el contexto del chat del agente.
+// el diseñador. El Constructor también los lee al construir (#822, ver
+// `ai/builder-documentos.ts`).
 //
 // Aquí vive sólo la lógica PURA (tipos + armado del texto acotado). La lectura
 // de archivos (PDF/txt) y la persistencia viven fuera (pdf-text.ts / contexto).

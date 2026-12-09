@@ -63,6 +63,10 @@ import { planEditorCall } from "./builder-editor";
 import { runCreative, contextoMermaid, cuantosElementos, type CreativeResult } from "./builder-creative";
 import { builderAnswerTask, creativeDiagramTask, intentTask, refineDiagramTask } from "./tasks";
 import { hostBridge } from "@/lib/host-bridge";
+import { seccionDeDocumentos, type DocumentoDeContexto } from "./builder-documentos";
+
+/** Tope de documentos por turno del bucle ReAct: se re-inyectan en cada paso (#822). */
+const DOCUMENTOS_POR_TURNO = 12_000;
 
 /** La vista que el humano está mirando: el «acá» de sus pedidos (015). */
 export interface VistaActiva {
@@ -79,7 +83,7 @@ export interface BuilderDeps {
   generate: (prompt: string, system: string, mode: AiMode, provider?: RemoteProvider, model?: string) => Promise<string>;
   /** Pide el diagrama completo en Mermaid (modo creativo, 015). */
   generarDiagrama: (
-    input: { pedido: string; existente?: string; notation?: string; hallazgos?: string[] },
+    input: Parameters<NonNullable<typeof creativeDiagramTask.buildPrompt>>[0],
     ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
   ) => Promise<string>;
   /** Pide el diagrama de la vista ya CORREGIDO con la retroalimentación del humano (#806). */
@@ -113,6 +117,11 @@ export interface BuilderAgentInput {
   /** La vista abierta y su contenido (015): sin esto no hay modo creativo ni editor. */
   vista?: VistaActiva;
   history?: { role: string; content: string }[];
+  /**
+   * Adjuntos del turno y contexto de referencia del proyecto (#822). Antes el
+   * Constructor no recibía ninguno: «según el adjunto» se construía a ciegas.
+   */
+  documentos?: DocumentoDeContexto[];
   /**
    * Ruta base de las fuentes del proyecto (#670). El constructor nunca corre con
    * el motor local (#666), así que la ruta siempre llega a un motor que la usa.
@@ -203,7 +212,7 @@ const SYSTEM = [
 
 /** Prompt del turno: menú, pedido, y lo observado hasta ahora. */
 export function buildBuilderPrompt(
-  input: Pick<BuilderAgentInput, "message" | "notation" | "sourceBase">,
+  input: Pick<BuilderAgentInput, "message" | "notation" | "sourceBase" | "documentos">,
   menu: string,
   state: BuilderRunState,
   /** Cuántas observaciones se re-inyectan y cuánto de cada una. */
@@ -239,6 +248,8 @@ export function buildBuilderPrompt(
     : "";
   return [
     `PEDIDO DEL USUARIO:\n${input.message}`,
+    // Va en CADA turno del bucle: con menos tope que en una sola inferencia (#822).
+    seccionDeDocumentos(input.documentos, DOCUMENTOS_POR_TURNO),
     decididas,
     enCurso,
     hecho,
@@ -784,6 +795,7 @@ async function responderConsulta(
         pregunta: input.message,
         vista: { nombre: vista.nombre, notation: vista.notation, diagrama: contextoMermaid(vista) },
         historial: input.history,
+        ...(input.documentos?.length ? { documentos: input.documentos } : {}),
       },
       { mode: input.mode, provider: input.provider, model: input.model }
     );
@@ -815,7 +827,13 @@ async function creativo(
       ? { ...leido, nombre: nombreLibre(leido.nombre, input.vistas.map((v) => v.name)) }
       : leido;
   const r: CreativeResult = await runCreative(
-    { pedido: input.message, vista, destino, ...(refinar ? { refinar: { historial: input.history } } : {}) },
+    {
+      pedido: input.message,
+      vista,
+      destino,
+      ...(refinar ? { refinar: { historial: input.history } } : {}),
+      ...(input.documentos?.length ? { documentos: input.documentos } : {}),
+    },
     {
       generar: (i) =>
         deps.generarDiagrama(i, { mode: input.mode, provider: input.provider, model: input.model }),

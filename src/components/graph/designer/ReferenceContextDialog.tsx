@@ -68,7 +68,8 @@ export function ReferenceContextDialog({
           <DialogDescription>
             Sube o pega documentos del dominio (glosarios, actas, requisitos, PDF).
             La IA los usará como referencia al <strong>Sugerir</strong> nombres,
-            descripciones, tipos y etiquetas en el lienzo. No afecta al chat del agente.
+            descripciones, tipos y etiquetas en el lienzo, y el agente{" "}
+            <strong>Constructor</strong> los lee al proponer y corregir diagramas.
           </DialogDescription>
         </DialogHeader>
 

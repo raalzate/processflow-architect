@@ -27,6 +27,7 @@ import { isContainerType } from "../mcp/catalog";
 import { plano } from "../mcp/tipo-notacion";
 import { loQueSePierde } from "../mcp/view-edit";
 import type { Destino } from "./builder-intent";
+import type { DocumentoDeContexto } from "./builder-documentos";
 
 export interface CreativeDeps {
   /** Pide el Mermaid al modelo (la `AiTask` `creative-diagram`). */
@@ -35,6 +36,7 @@ export interface CreativeDeps {
     existente?: string;
     notation?: string;
     hallazgos?: string[];
+    documentos?: DocumentoDeContexto[];
   }) => Promise<string>;
   /** Pide el diagrama CORREGIDO (la `AiTask` `refine-diagram`). Sin esto no hay modo refinar. */
   refinar?: (input: {
@@ -43,6 +45,7 @@ export interface CreativeDeps {
     notation?: string;
     historial?: { role: string; content: string }[];
     hallazgos?: string[];
+    documentos?: DocumentoDeContexto[];
   }) => Promise<string>;
   /**
    * Deja el grafo en una vista que ya existe (`set_view_graph`). `quita` avisa que
@@ -75,6 +78,8 @@ export interface CreativeInput {
    * humano: ida y vuelta rápida, con «Deshacer»— y el cierre dice qué cambió.
    */
   refinar?: { historial?: { role: string; content: string }[] };
+  /** Adjuntos del turno y contexto de referencia del proyecto (#822). */
+  documentos?: DocumentoDeContexto[];
 }
 
 /** `vista` es dónde quedó (o quedaría) la propuesta: el cierre y la confirmación la nombran. */
@@ -268,12 +273,14 @@ export async function runCreative(
             existente: existente!,
             notation: input.vista.notation,
             historial: input.refinar?.historial,
+            ...(input.documentos?.length ? { documentos: input.documentos } : {}),
             ...(intento ? { hallazgos } : {}),
           })
         : await deps.generar({
             pedido: input.pedido,
             existente,
             notation: input.vista.notation,
+            ...(input.documentos?.length ? { documentos: input.documentos } : {}),
             ...(intento ? { hallazgos } : {}),
           });
     } catch (e: any) {
