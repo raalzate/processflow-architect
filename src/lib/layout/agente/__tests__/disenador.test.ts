@@ -8,8 +8,7 @@
 // Corre la disposición entera sobre el diagrama de referencia: bajo la
 // instrumentación de cobertura del gate tarda varias veces más que en vivo.
 import { describe, it, expect } from "vitest";
-import { AGENTE_C4 } from "./fixtures/agente-c4";
-import { fromMermaid } from "../../../mcp/from-mermaid";
+import { modeloDeReferencia } from "./fixtures/agente-c4";
 import type { DiagramModel } from "../../../mcp/diagram-builder";
 import { LAYOUT_STRATEGIES } from "../../../mcp/layout-presets";
 import { disenarDisposicion } from "../disenador";
@@ -18,7 +17,7 @@ import { medir } from "../geometria";
 
 const reloj = () => 0;
 function referencia(): DiagramModel {
-  return conTamanos(fromMermaid(AGENTE_C4, ["c4"], { nombre: "Modelo" }).model, "c4");
+  return conTamanos(modeloDeReferencia(), "c4");
 }
 
 describe("disenarDisposicion (031)", { timeout: 60_000 }, () => {

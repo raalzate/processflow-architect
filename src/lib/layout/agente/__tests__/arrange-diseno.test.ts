@@ -5,15 +5,14 @@
 // Corre la disposición entera sobre el diagrama de referencia: bajo la
 // instrumentación de cobertura del gate tarda varias veces más que en vivo.
 import { describe, it, expect } from "vitest";
-import { AGENTE_C4 } from "./fixtures/agente-c4";
-import { fromMermaid } from "../../../mcp/from-mermaid";
-import { fromGraphData, toGraphData } from "../../../mcp/diagram-builder";
+import { grafoDeReferencia } from "./fixtures/agente-c4";
+import { fromGraphData } from "../../../mcp/diagram-builder";
 import { applyViewEdit } from "../../../mcp/view-edit";
 import { medir } from "../geometria";
 import { conTamanos } from "../ordenar";
 import type { GraphData } from "../../../types";
 
-const g0 = toGraphData(fromMermaid(AGENTE_C4, ["c4"], { nombre: "Modelo" }).model);
+const g0 = grafoDeReferencia();
 const coste = (g: GraphData) => medir(conTamanos(fromGraphData(g, "c4"), "c4")).coste;
 const ok = (r: ReturnType<typeof applyViewEdit>) => {
   if (!r.ok) throw new Error(r.error);

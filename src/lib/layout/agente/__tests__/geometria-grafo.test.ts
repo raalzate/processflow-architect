@@ -3,13 +3,12 @@
  * `set_view_graph` la fusión conservaba la posición vigente de cada caja.
  */
 import { describe, it, expect } from "vitest";
-import { AGENTE_C4 } from "./fixtures/agente-c4";
-import { fromMermaid } from "../../../mcp/from-mermaid";
+import { modeloDeReferencia } from "./fixtures/agente-c4";
 import { relayoutConMedida, toGraphData } from "../../../mcp/diagram-builder";
 import { copiarGeometria, trazarVista } from "../geometria-grafo";
 import type { GraphData } from "../../../types";
 
-const modelo = fromMermaid(AGENTE_C4, ["c4"], { nombre: "Modelo" }).model;
+const modelo = modeloDeReferencia();
 const g0 = toGraphData(modelo);
 const g1 = toGraphData(relayoutConMedida(modelo, { strategy: "grupos", ahora: () => 0 }).model);
 
