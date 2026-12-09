@@ -30,6 +30,12 @@ describe("arrange depth design (031)", { timeout: 60_000 }, () => {
     expect(r.paradas?.length).toBeGreaterThan(0);
   });
 
+  it("#833: trae las etapas alineadas con las paradas, y la última es la vista final", () => {
+    const r = ok(applyViewEdit(g0, { kind: "arrange", depth: "design" }, "c4"));
+    expect(r.etapas?.length).toBe(r.paradas?.length);
+    expect(coste(r.etapas![r.etapas!.length - 1])).toBeCloseTo(coste(r.graph), 5);
+  });
+
   it("una segunda ronda sobre lo ya diseñado no empeora y lo dice", () => {
     const primera = ok(applyViewEdit(g0, { kind: "arrange", depth: "design" }, "c4"));
     const segunda = ok(applyViewEdit(primera.graph, { kind: "arrange", depth: "design", round: 2 }, "c4"));

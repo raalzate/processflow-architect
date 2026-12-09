@@ -137,6 +137,11 @@ export type ViewEditResult =
       message: string;
       /** Recorrido del cursor que decidió la propia edición; si falta, la app lo deriva. */
       paradas?: AgentTarget[];
+      /**
+       * Geometría tras cada parada, para que el lienzo muestre el trabajo una
+       * decisión por vez (#833). La última es `graph`.
+       */
+      etapas?: GraphData[];
     }
   | { ok: false; error: string };
 
@@ -432,6 +437,7 @@ export function applyViewEdit(
       graph: d.mejoro ? copiarGeometria(actual, toGraphData(d.model)) : actual,
       message: informeDeDiseno(d),
       paradas: d.paradas,
+      etapas: d.etapas.map((e) => copiarGeometria(actual, toGraphData(e.model))),
     };
   }
   if (edit.kind === "arrange") {

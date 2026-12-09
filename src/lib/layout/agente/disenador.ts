@@ -50,7 +50,17 @@ export interface Diseno {
   despues: MedidaCorta;
   hipotesis: Hipotesis[];
   paradas: AgentTarget[];
+  /**
+   * El camino que se ve en el lienzo (#833): la geometría tras cada decisión
+   * adoptada, con la parada del cursor que la explica. La última es `model`.
+   */
+  etapas: Etapa[];
   mejoro: boolean;
+}
+
+export interface Etapa {
+  model: DiagramModel;
+  parada: AgentTarget;
 }
 
 export interface DisenoOpts {
@@ -210,6 +220,15 @@ function raices(m: DiagramModel): Map<string, string | undefined> {
   return out;
 }
 
+/**
+ * Más decisiones que paradas: se conservan las primeras y la ÚLTIMA, que es el
+ * resultado; las del medio se saltan (el lienzo igual termina donde debe).
+ */
+function recortar(etapas: Etapa[]): Etapa[] {
+  if (etapas.length <= MAX_PARADAS) return etapas;
+  return [...etapas.slice(0, MAX_PARADAS - 1), etapas[etapas.length - 1]];
+}
+
 /** El centro del dibujo: donde mira quien evalúa el diagrama entero. */
 function centroDe(m: DiagramModel): { x: number; y: number } {
   const cs = cajas(m);
@@ -234,7 +253,9 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
   let mejor = m0;
   let mejorMedida = antes;
   const hipotesis: Hipotesis[] = [];
-  const paradas: AgentTarget[] = [];
+  const etapas: Etapa[] = [];
+  /** Una decisión adoptada: la parada del cursor y la geometría que dejó. */
+  const marcar = (parada: AgentTarget) => etapas.push({ model: mejor, parada });
 
   /** Mide una hipótesis, la cierra y la adopta si baja el costo. */
   const probar = (tipo: Hipotesis["tipo"], descripcion: string, candidato: DiagramModel): boolean => {
@@ -270,7 +291,7 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
       if (probar("orden", `orden de grupos sugerido: ${opts.laneOrder.join(" → ")}`, r)) ganadora = "el orden de grupos sugerido";
     }
     if (ganadora) {
-      paradas.push({
+      marcar({
         pointer: centroDe(mejor),
         selectedIds: [],
         note: `probé ${hipotesis.length} disposiciones: me quedo con ${ganadora} (${compararMedidas(antes, mejorMedida)})`,
@@ -288,7 +309,7 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
       const b = mejor.nodes.find((n) => n.id === grupos[j].id)!;
       const previa = mejorMedida;
       if (probar("mover", `intercambiar los grupos «${a.nombre}» y «${b.nombre}»`, intercambiarGrupos(mejor, a, b))) {
-        paradas.push({
+        marcar({
           pointer: { x: Math.round(b.x! + b.width! / 2), y: Math.round(b.y! + 16) },
           selectedIds: [a.id, b.id],
           anchorId: a.id,
@@ -323,7 +344,7 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
     const previa = mejorMedida;
     if (probar("mover", `mover «${candidata.nombre}» al lugar de «${elegido.con.nombre}»`, elegido.m)) {
       const c = elegido.m.nodes.find((n) => n.id === candidata.id)!;
-      paradas.push({
+      marcar({
         pointer: { x: Math.round(c.x! + c.width! / 2), y: Math.round(c.y! + c.height! / 2) },
         selectedIds: [candidata.id, elegido.con.id],
         anchorId: candidata.id,
@@ -337,7 +358,7 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
     const r = disponerLegible(mejor, { ahora: opts.ahora ? () => 0 : undefined });
     const previa = mejorMedida;
     if (probar("trazo", "escalonar las relaciones que pisan una caja", r.model)) {
-      paradas.push({
+      marcar({
         pointer: centroDe(mejor),
         selectedIds: [],
         note: `escaloné las líneas que pisaban cajas: ${compararMedidas(previa, mejorMedida)}`,
@@ -351,7 +372,8 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
     antes,
     despues: mejoro ? mejorMedida : antes,
     hipotesis,
-    paradas: mejoro ? paradas.slice(0, MAX_PARADAS) : [],
+    paradas: mejoro ? recortar(etapas).map((e) => e.parada) : [],
+    etapas: mejoro ? recortar(etapas) : [],
     mejoro,
   };
 }
