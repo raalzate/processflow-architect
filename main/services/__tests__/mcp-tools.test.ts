@@ -384,6 +384,16 @@ describe("export_as_view replace no pierde relaciones en silencio (#636)", () =>
     expect(r.isError).toBeFalsy();
     expect(entregas).toHaveLength(1);
   });
+
+  // #824: las vistas de detalle del Constructor se crean sin sacarle la pestaña al humano.
+  it("`background` llega a la app: la pestaña se crea sin activarse", async () => {
+    entregas.length = 0;
+    const r = await t().call("export_as_view", { viewName: "Detalle", notation: "c4", graph: JSON.stringify(vistaActual), background: true });
+    expect(r.isError).toBeFalsy();
+    expect((entregas[0] as unknown[])[4]).toBe(true);
+    await t().call("export_as_view", { viewName: "Otra", notation: "c4", graph: JSON.stringify(vistaActual) });
+    expect((entregas[1] as unknown[])[4]).toBeUndefined();
+  });
 });
 
 describe("subprocesos por MCP (#638)", () => {

@@ -69,7 +69,7 @@ function buildMcpServer(focusScope: string | null = null, agent = "Agente"): Mcp
     defaultProject: process.env.PROCESSFLOW_PROJECT || undefined,
     defaultOrg: process.env.PROCESSFLOW_ORG || undefined,
     exportToApp: (name, graph, target) => deliverMcpDiagram({ name, content: graph, target }, windowId),
-    exportViewToApp: (name, graph, notation, replace) => deliverMcpDiagram({ name, content: graph, view: { notation, replace } }, windowId),
+    exportViewToApp: (name, graph, notation, replace, background) => deliverMcpDiagram({ name, content: graph, view: { notation, replace, background } }, windowId),
     exportMermaidToApp: (name, code) => deliverMcpDiagram({ name, content: code, mermaid: true }, windowId),
     getAppState: () => getAppState(windowId),
     readApp: request => readFromApp(request, windowId),

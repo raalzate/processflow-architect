@@ -1,7 +1,7 @@
 import { ipcMain } from "electron";
 import { assertAiWindowWritable, mcpAppWindow } from "./mcp-app-window";
 import { getAppState } from "./mcp-app-state";
-interface Delivery { name: string; content: unknown; view?: { notation?: string; replace?: boolean }; mermaid?: boolean; target?: { project: string } }
+interface Delivery { name: string; content: unknown; view?: { notation?: string; replace?: boolean; background?: boolean }; mermaid?: boolean; target?: { project: string } }
 let initialized = false, sequence = 0;
 const pending = new Map<number, { sender: number; resolve: (r: { ok: boolean; error?: string }) => void }>();
 /** Una entrega se confirma después de aplicar el cambio, no después de enviarlo a otra ventana. */

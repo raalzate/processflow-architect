@@ -33,7 +33,7 @@ async function connectedClient(preferredWindow?: number): Promise<{ client: Clie
   registerProcessflowTools(server, {
     workspace: appWorkspace(),
     exportToApp: (name, graph, target) => deliverMcpDiagram({ name, content: graph, target }, windowId),
-    exportViewToApp: (name, graph, notation, replace) => deliverMcpDiagram({ name, content: graph, view: { notation, replace } }, windowId),
+    exportViewToApp: (name, graph, notation, replace, background) => deliverMcpDiagram({ name, content: graph, view: { notation, replace, background } }, windowId),
     exportMermaidToApp: (name, code) => deliverMcpDiagram({ name, content: code, mermaid: true }, windowId),
     getAppState: () => getAppState(windowId),
     readApp: request => readFromApp(request, windowId),

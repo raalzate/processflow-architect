@@ -76,5 +76,64 @@ export function recorridoDeCambios(antes: DiagramModel, despues: DiagramModel): 
   return { paradas: orden, recorridoPx: Math.round(recorridoPx), cambios };
 }
 
+/**
+ * Recorrido de CONSTRUCCIÓN (#824): sobre una vista que estaba vacía, «agregó X»
+ * de a uno eran 8 cajas al azar de 30. Se recorre como se lee: cada contenedor
+ * de primer nivel, de arriba abajo y de izquierda a derecha, seleccionando lo que
+ * se armó ahí; al final, lo que quedó suelto afuera.
+ */
+export function recorridoDeConstruccion(m: DiagramModel): Parada[] {
+  const todas = cajas(m);
+  const porId = new Map(todas.map((c) => [c.id, c]));
+  const nombre = (id: string) => m.nodes.find((n) => n.id === id)?.nombre ?? id;
+  // El contenedor de primer nivel de cada caja.
+  const raiz = (c: Caja): string | undefined => {
+    let actual = c.container;
+    const vistos = new Set<string>();
+    while (actual && porId.get(actual)?.container && !vistos.has(actual)) {
+      vistos.add(actual);
+      actual = porId.get(actual)!.container;
+    }
+    return actual;
+  };
+  const hojas = todas.filter((c) => !c.esContenedor);
+  const primerNivel = todas
+    .filter((c) => c.esContenedor && !c.container)
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+
+  const paradas: Parada[] = [];
+  for (const c of primerNivel) {
+    const dentro = hojas.filter((h) => raiz(h) === c.id);
+    if (!dentro.length) continue;
+    paradas.push({
+      pointer: { x: c.x + c.width / 2, y: c.y + 16 },
+      selectedIds: [c.id, ...dentro.map((h) => h.id)],
+      anchorId: c.id,
+      note: `armó «${nombre(c.id)}»: ${dentro.length} elemento(s)`,
+    });
+  }
+  const sueltas = hojas.filter((h) => !raiz(h));
+  if (sueltas.length) {
+    const pts = sueltas.map(centro);
+    paradas.push({
+      pointer: { x: avg(pts.map((p) => p.x)), y: avg(pts.map((p) => p.y)) },
+      selectedIds: sueltas.map((h) => h.id),
+      note: sueltas.length === 1 ? `sumó «${nombre(sueltas[0].id)}»` : `sumó ${sueltas.length} elementos sueltos`,
+    });
+  }
+  if (paradas.length <= MAX_PARADAS) return paradas;
+  // Más contenedores que paradas: los últimos se agrupan en una.
+  const resto = paradas.slice(MAX_PARADAS - 1);
+  const pts = resto.map((p) => p.pointer!);
+  return [
+    ...paradas.slice(0, MAX_PARADAS - 1),
+    {
+      pointer: { x: avg(pts.map((p) => p.x)), y: avg(pts.map((p) => p.y)) },
+      selectedIds: resto.flatMap((p) => p.selectedIds),
+      note: `armó ${resto.length} grupos más`,
+    },
+  ];
+}
+
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
