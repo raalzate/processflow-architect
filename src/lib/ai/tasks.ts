@@ -9,6 +9,7 @@
 // =============================================================================
 
 import type { AiTask } from "./router";
+import { seccionDeDocumentos, type DocumentoDeContexto } from "./builder-documentos";
 import { parseIntencion, type ModoConstructor } from "./builder-intent";
 import {
   promptDescribeNode,
@@ -556,6 +557,8 @@ export const builderAnswerTask: AiTask<
     pregunta: string;
     vista?: { nombre?: string; notation?: string; diagrama?: string };
     historial?: { role: string; content: string }[];
+    /** Adjuntos del turno y contexto de referencia (#822). */
+    documentos?: DocumentoDeContexto[];
   },
   string
 > = {
@@ -568,6 +571,7 @@ export const builderAnswerTask: AiTask<
         i.vista?.diagrama
           ? `DIAGRAMA ABIERTO — vista "${i.vista.nombre ?? "sin nombre"}"${i.vista.notation ? ` (${i.vista.notation})` : ""}, en Mermaid:\n${i.vista.diagrama}`
           : `La vista "${i.vista?.nombre ?? "abierta"}" está vacía: todavía no hay diagrama.`,
+        seccionDeDocumentos(i.documentos),
         previo ? `CONVERSACIÓN PREVIA:\n${previo}` : "",
         `PREGUNTA: ${i.pregunta}`,
       ]
@@ -696,6 +700,8 @@ export const creativeDiagramTask: AiTask<
     notation?: string;
     /** Hallazgos del intento anterior, para el ÚNICO reintento. */
     hallazgos?: string[];
+    /** Adjuntos del turno y contexto de referencia (#822). */
+    documentos?: DocumentoDeContexto[];
   },
   string
 > = {
@@ -710,6 +716,7 @@ export const creativeDiagramTask: AiTask<
     return {
       prompt: [
         `PEDIDO: ${i.pedido}`,
+        seccionDeDocumentos(i.documentos),
         i.existente
           ? `LO QUE YA HAY EN LA VISTA (Mermaid):\n\`\`\`mermaid\n${i.existente}\n\`\`\`\nConservá lo que siga teniendo sentido: lo que repitas con el mismo nombre se reconoce como el mismo elemento.`
           : "La vista está vacía.",
@@ -770,6 +777,8 @@ export const refineDiagramTask: AiTask<
     historial?: { role: string; content: string }[];
     /** Hallazgos del intento anterior, para el ÚNICO reintento. */
     hallazgos?: string[];
+    /** Adjuntos del turno y contexto de referencia (#822). */
+    documentos?: DocumentoDeContexto[];
   },
   string
 > = {
@@ -784,6 +793,7 @@ export const refineDiagramTask: AiTask<
       prompt: [
         previo ? `CONVERSACIÓN PREVIA:\n${previo}` : "",
         `CORRECCIÓN DEL HUMANO: ${i.correccion}`,
+        seccionDeDocumentos(i.documentos),
         `DIAGRAMA ACTUAL (Mermaid):\n\`\`\`mermaid\n${i.existente}\n\`\`\``,
         [
           "QUÉ HACER:",

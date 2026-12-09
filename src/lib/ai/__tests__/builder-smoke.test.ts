@@ -730,6 +730,24 @@ describe("humo: constructor en dos modos (015)", () => {
     expect(r.steps.some((s) => s.type === "decision" && s.content.includes("creativo"))).toBe(true);
   });
 
+  it("#822 · «según el adjunto» le pasa el adjunto y la referencia al modelo", async () => {
+    const mcp = mcpDeVista(null);
+    const generarDiagrama = vi.fn().mockResolvedValue(MERMAID_MVC);
+    const documentos = [
+      { name: "propuesta.pdf", text: "Usar colas SQS entre servicios.", origen: "adjunto" as const },
+      { name: "Glosario", text: "Póliza: contrato de seguro.", origen: "referencia" as const },
+    ];
+    await runBuilderAgent({
+      ...baseVista,
+      message: "crear una propuesta de arquitectura según el adjunto",
+      vista: { nombre: "Modelo", notation: "c4", graph: null },
+      documentos,
+      deps: { listTools: async () => TOOLS_VISTA, callTool: mcp.callTool, generate: vi.fn(), generarDiagrama },
+    });
+    expect(generarDiagrama).toHaveBeenCalledTimes(1);
+    expect(generarDiagrama.mock.calls[0][0].documentos).toEqual(documentos);
+  });
+
   it("#431 · «una nueva vista sobre X» abre una pestaña nueva sin preguntar por la activa", async () => {
     // La activa tiene contenido: antes esto terminaba pidiendo permiso para pisarla.
     const mcp = mcpDeVista(vistaConMvc());

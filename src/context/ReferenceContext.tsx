@@ -5,7 +5,8 @@
 //
 // El usuario sube/pega documentos que la IA LOCAL usa como referencia al SUGERIR
 // en el diseñador (nombres, descripciones, tipos, etiquetas). Se persiste por
-// proyecto en localStorage (`refdocs_<fileId>`). No afecta al chat del agente.
+// proyecto en localStorage (`refdocs_<fileId>`). Desde #822 también los lee el
+// agente Constructor al proponer, corregir y responder.
 // =============================================================================
 
 import React, {

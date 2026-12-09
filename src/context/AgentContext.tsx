@@ -50,6 +50,8 @@ import { motorAnalista } from "@/lib/ai/analyst-engine";
 import { leerRutaBase } from "@/lib/source-base";
 import { safeGraphToToon } from "@/lib/ai/graph-toon";
 import { extractDocumentText } from "@/lib/ai/document-extract";
+import type { DocumentoDeContexto } from "@/lib/ai/builder-documentos";
+import { useReference } from "@/context/ReferenceContext";
 import { getSelectedLitertModelFile } from "@/lib/litert-models";
 import { getGenerationConfig, setGenerationConfig, GEN_CONFIG_EVENT } from "@/lib/ai-config";
 import { offerWiderWindow } from "@/lib/ai/window-retry";
@@ -249,6 +251,11 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [contextArtifactIds, setContextArtifactIds] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<AgentDocument[]>([]);
+  // Contexto de referencia del proyecto: el Constructor lo lee al construir (#822).
+  const { docs: referenciaDocs } = useReference();
+  // Adjuntos ya leídos de cada corrida del Constructor, por id del mensaje del
+  // agente: si la corrida se pausa en una pregunta, al retomarla siguen ahí.
+  const adjuntosDeCorrida = useRef(new Map<string, DocumentoDeContexto[]>());
   // Qué agente atiende el chat. Vive por proyecto: el permiso de escribir no se
   // hereda al abrir otro modelo.
   const [agentId, setAgentIdState] = useState<AgentId>(DEFAULT_AGENT_ID);
@@ -560,6 +567,12 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         model: modelFor(ajustes, ajustes.provider),
         // Dónde abrir las fuentes que citan las cajas (#670).
         sourceBase: leerRutaBase(window.localStorage, currentFileId),
+        // Lo que el humano le dio para leer (#822): los adjuntos de ESTE pedido y
+        // el contexto de referencia del proyecto. Antes no le llegaba ninguno.
+        documentos: [
+          ...(adjuntosDeCorrida.current.get(assistantId) ?? []),
+          ...referenciaDocs.map((d) => ({ name: d.name, text: d.text, origen: "referencia" as const })),
+        ],
         onStep: (step: any) =>
           setMessages((prev) =>
             prev.map((m) =>
@@ -596,7 +609,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       // El lienzo pudo cambiar (export_as_view, delete_view): las vistas las
       // refresca el puente MCP del renderer, igual que con un cliente externo.
     },
-    [vistasConocidas, activeView, graphData]
+    [vistasConocidas, activeView, graphData, referenciaDocs]
   );
 
   /** La elección del humano: retoma la corrida guardada en el mensaje. */
@@ -656,13 +669,31 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       if (agentId === "constructor") {
         const userId = uid();
         const assistantId = uid();
+        // Los adjuntos son de ESTE pedido (#822): se toman y se limpian del compositor,
+        // igual que con el analista. Antes el Constructor ni los miraba.
+        const adjuntos = [...attachments];
+        setAttachments([]);
         setMessages((prev) => [
           ...prev,
-          { id: userId, role: "user", content: trimmed, createdAt: nowIso() },
+          {
+            id: userId,
+            role: "user",
+            content: trimmed,
+            createdAt: nowIso(),
+            attachments: adjuntos.length
+              ? adjuntos.map((d) => ({ name: d.name, contentType: d.contentType }))
+              : undefined,
+          },
           { id: assistantId, role: "assistant", content: "", createdAt: nowIso() },
         ]);
         setBusy(true);
         try {
+          const leidos: DocumentoDeContexto[] = [];
+          for (const d of adjuntos) {
+            const text = await extractDocumentText(d);
+            if (text.trim()) leidos.push({ name: d.name, text, origen: "adjunto" });
+          }
+          if (leidos.length) adjuntosDeCorrida.current.set(assistantId, leidos);
           await correrConstructor(trimmed, assistantId, undefined, turnosPrevios(messages));
         } catch (e: any) {
           setMessages((prev) =>
