@@ -20,7 +20,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { RUTAS_INDEXABLES, sealVerdict } from "./graph-seal.mjs";
 import { fileURLToPath } from "node:url";
-import { resolverEjecutable } from "../.claude/hooks/harness.mjs";
+import { resolverEjecutable, rutaDeMarcador } from "../.claude/hooks/harness.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const abs = (p) => path.join(REPO_ROOT, p);
@@ -188,7 +188,7 @@ for (const [hook, name, payload, expected] of blocks) {
 
 // gate-stop: bloquea con marcador presente, deja pasar sin él. Se restaura el estado real.
 {
-  const marker = abs(config.gate.marker);
+  const marker = rutaDeMarcador(config.gate.marker, REPO_ROOT);
   const had = fs.existsSync(marker);
   const previous = had ? fs.readFileSync(marker, "utf8") : null;
   try {
@@ -236,7 +236,7 @@ for (const [hook, name, payload, expected] of blocks) {
  * separa de un estorbo, así que se prueba con pedidos REALES en las dos direcciones.
  */
 {
-  const marker = abs(config.askFirst?.marker ?? ".git/agent-answer-first");
+  const marker = rutaDeMarcador(config.askFirst?.marker ?? ".git/agent-answer-first", REPO_ROOT);
   const habia = fs.existsSync(marker);
   const previo = habia ? fs.readFileSync(marker, "utf8") : null;
   const edicion = {

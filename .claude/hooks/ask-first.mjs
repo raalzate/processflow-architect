@@ -17,7 +17,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { readInput, loadConfig, allow, REPO_ROOT } from "./harness.mjs";
+import { readInput, loadConfig, allow, REPO_ROOT, rutaDeMarcador } from "./harness.mjs";
 
 const input = await readInput();
 const config = loadConfig();
@@ -25,7 +25,7 @@ const spec = config?.askFirst;
 if (!spec?.marker) allow();
 
 const prompt = String(input?.prompt ?? "").trim();
-const marker = path.join(REPO_ROOT, spec.marker);
+const marker = rutaDeMarcador(spec.marker);
 
 /** Borra el marcador: el pedido de este turno no es una pregunta. */
 const limpiar = () => {
