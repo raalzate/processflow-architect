@@ -58,7 +58,7 @@ import type { VistaConocida } from "../mcp/app-actions";
 import type { GraphData } from "../types";
 import type { NotationId } from "../notations";
 import { tiposDeNotaciones } from "../multi-notation";
-import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, type Intencion } from "./builder-intent";
+import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, pideDisposicion, type Intencion } from "./builder-intent";
 import { planEditorCall } from "./builder-editor";
 import { runCreative, contextoMermaid, cuantosElementos, type CreativeResult } from "./builder-creative";
 import { builderAnswerTask, creativeDiagramTask, intentTask, refineDiagramTask } from "./tasks";
@@ -663,6 +663,14 @@ export async function despachar(
   forzado?: Intencion["modo"]
 ): Promise<BuilderAgentResult | null> {
   if (!input.vista) return null;
+  // Pedido de GEOMETRÍA («mejorá los óvalos»): lo resuelve el lienzo, no el
+  // modelo. Refinar devolvía la misma estructura y no tocaba nada (#815).
+  if (!forzado && pideDisposicion(input.message) && cuantosElementos(input.vista.graph) > 0) {
+    paso({ type: "decision", content: "Modo disposición: pide ordenar la geometría del lienzo; se resuelve sin el modelo." });
+    const r = await deps.callTool("arrange_view", {});
+    paso({ type: "observation", content: r.texto });
+    return { reply: r.ok ? r.texto : `No pude ordenar la vista: ${r.texto}`, steps, state: startRun() };
+  }
   const resumen = resumenDeVista(input);
   const intencion = classifyIntent(input.message, resumen);
   let modo = forzado ?? intencion.modo;

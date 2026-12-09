@@ -41,7 +41,8 @@ import {
   type ProjectActionRequest,
 } from "@/lib/mcp/proyectos";
 import { applyViewEdit } from "@/lib/mcp/view-edit";
-import { planPointAt, presenciaDeEdicion } from "@/lib/mcp/agent-presence";
+import { planPointAt, presenciaDeEdicion, type AgentTarget } from "@/lib/mcp/agent-presence";
+import { ordenarTrasEdicion } from "@/lib/layout/agente/ordenar";
 import { artifactBodyMarkdown } from "@/lib/artifacts/to-markdown";
 import { readStoredArtifacts } from "@/context/AgentContext";
 import { readStoredCustomViews } from "@/context/ViewsContext";
@@ -144,6 +145,17 @@ const McpImportBridge = () => {
   const status = collaboration?.status;
   const liveCollaboration = React.useRef(collaboration);
   liveCollaboration.current = collaboration;
+  // El agente ordena y señala (#815): cajas que el agente creó hace poco (para
+  // acercarlas a su vecina cuando la conecta) y el recorrido del cursor en curso.
+  const creadasPorAgente = React.useRef(new Set<string>());
+  const recorridoCursor = React.useRef<ReturnType<typeof setTimeout>[]>([]);
+  /** El cursor del agente pasa por cada parada; un recorrido nuevo corta el anterior. */
+  const anunciarRecorrido = React.useCallback((agente: string, vistaId: string, paradas: AgentTarget[]) => {
+    recorridoCursor.current.forEach(clearTimeout);
+    recorridoCursor.current = paradas.map((p, i) =>
+      setTimeout(() => liveCollaboration.current?.announceAgent(agente, vistaId, p), i * 900)
+    );
+  }, []);
   const branchName = collaboration?.workspace?.history.branches.find(b => b.id === collaboration.branchId)?.name;
   const aiContext = React.useMemo(() => status ? { branchId: collaboration?.branchId ?? "shared", branchName, owner: status.owner, role: status.role, canEdit: !sharedReadOnly && !collaboration?.readOnly, saved: status.saved, initialized: status.initialized, preview: !!collaboration?.previewCommitId } : undefined, [status?.owner, status?.role, status?.saved, status?.initialized, collaboration?.branchId, branchName, collaboration?.readOnly, collaboration?.previewCommitId, sharedReadOnly]);
   // #756: las copias prestadas sin permiso de exportar no salen por el MCP.
@@ -500,7 +512,7 @@ const McpImportBridge = () => {
             electron.mcpAppActionReply?.(id, { ok: false, error: g.error });
             return;
           }
-          const { destino, base, notaciones } = g;
+          const { destino, base, notacion, notaciones } = g;
           // El agente nombra la subvista; el enlace se guarda por id (#638).
           let edicion = request;
           if (request.kind === "update-element" && request.subview !== undefined) {
@@ -516,9 +528,17 @@ const McpImportBridge = () => {
             electron.mcpAppActionReply?.(id, { ok: false, error: r.error });
             return;
           }
-          guardar(destino.id, r.graph);
-          // El humano ve QUIÉN lo hizo y DÓNDE, como con un colaborador (029).
-          liveCollaboration.current?.announceAgent(agente, destino.id, presenciaDeEdicion(base, r.graph, edicion));
+          // Lo nuevo se ubica junto a sus vecinas sin mover lo del humano (#815).
+          const orden = ordenarTrasEdicion(base, r.graph, notacion, { recientes: creadasPorAgente.current });
+          guardar(destino.id, orden.graph);
+          const idsBase = new Set([...(base.big_picture?.nodos ?? []), ...(base.agregados ?? []).flatMap((a) => a.nodos ?? [])].map((n) => n.id));
+          for (const n of [...(orden.graph.big_picture?.nodos ?? []), ...(orden.graph.agregados ?? []).flatMap((a) => a.nodos ?? [])])
+            if (!idsBase.has(n.id)) creadasPorAgente.current.add(n.id);
+          // El humano ve QUIÉN lo hizo y DÓNDE, como con un colaborador (029); si
+          // hubo reacomodo o se reemplazó la vista, el cursor recorre cada cambio.
+          const aqui = presenciaDeEdicion(base, orden.graph, edicion);
+          const resto = orden.paradas.filter((p) => !aqui.anchorId || p.anchorId !== aqui.anchorId);
+          anunciarRecorrido(agente, destino.id, aqui.pointer || !resto.length ? [aqui, ...resto] : resto);
           electron.mcpAppActionReply?.(id, {
             ok: true,
             message: `${r.message} (vista "${destino.name}")`,
@@ -635,8 +655,14 @@ const McpImportBridge = () => {
             // camino que `set_view_graph` (#636): con `mergeProjectGraph` a secas
             // se perdían las anclas y la etiqueta de cada relación.
             const previo = objetivo.graph ?? (content as GraphData);
-            const graph = fundir(previo, reconciliarIds(previo, content as GraphData));
+            const fundido = fundir(previo, reconciliarIds(previo, content as GraphData));
+            const notacionVista = (view.notation ?? objetivo.notation ?? fundido.notation ?? DEFAULT_NOTATION_ID) as NotationId;
+            // Refinar entrega por acá: lo nuevo trae posiciones de un layout que no
+            // miró el lienzo. Se reubica junto a sus vecinas y el cursor lo recorre.
+            const orden = ordenarTrasEdicion(previo, fundido, notacionVista);
+            const graph = orden.graph;
             updateViewGraph(objetivo.id, graph);
+            if (orden.paradas.length) anunciarRecorrido("Agente", objetivo.id, orden.paradas);
             if (view.notation) setViewNotation(objetivo.id, view.notation as NotationId);
             setActiveView(objetivo.id);
             id = objetivo.id;
