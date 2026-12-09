@@ -560,3 +560,10 @@ Síntoma: `spawnSync` terminaba con `EINVAL`/status nulo para npm y el self-test
 Causa: resolver `npm.cmd` no lo hace ejecutable sin shell; el primer `bash.exe` del PATH de Windows puede ser WSL.
 Regla: ejecutar el CLI JavaScript de npm con Node y resolver Git Bash cuando se prueba un hook local.
 Mecanismo: `scripts/__tests__/command-execution.test.ts` ejecuta npm, verifica argumentos literales y ejecuta bash; `.gitattributes` conserva LF para scripts y archivos con hashes.
+
+### GOTCHA — El gate fallaba dentro de un git worktree
+
+Síntoma: `npm run gate` en un `git worktree` moría en el self-test con `EEXIST: mkdir '<worktree>/.git'` y no escribía `.git/harness-gate.json`, con lint, typecheck, tests y build en verde (#818).
+Causa: en un worktree `.git` es un ARCHIVO (`gitdir: …`); los marcadores del arnés se armaban con `path.join(raíz, ".git/…")`.
+Regla: toda ruta de marcador bajo `.git/` se resuelve con `rutaDeMarcador` (`.claude/hooks/harness.mjs`), que sigue el `gitdir:` del archivo.
+Mecanismo: `scripts/__tests__/marcador-worktree.test.ts` cubre clon, worktree con `gitdir` absoluto y relativo, y escribir el marcador; gate, self-test y los hooks `gate-stop`, `session-start`, `ask-first` y `action-guard` usan la misma función.

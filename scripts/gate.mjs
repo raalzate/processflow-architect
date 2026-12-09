@@ -29,7 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { resolverEjecutable, resolverComando } from "../.claude/hooks/harness.mjs";
+import { resolverEjecutable, resolverComando, rutaDeMarcador } from "../.claude/hooks/harness.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const CONFIG_PATH = path.join(REPO_ROOT, ".claude", "harness.config.json");
@@ -141,7 +141,7 @@ if (duraciones.length) {
 const veredicto = corridas === 0 || fallidas.length ? "rojo" : MODE === "fast" ? "fast-verde" : "verde";
 if (veredicto === "verde") {
   const marcador = config.gate?.marker;
-  if (marcador) fs.rmSync(path.join(REPO_ROOT, marcador), { force: true });
+  if (marcador) fs.rmSync(rutaDeMarcador(marcador), { force: true });
 }
 registrar(veredicto);
 regenerarPanel();
@@ -173,7 +173,7 @@ console.log("GATE VERDE — entregable.");
  */
 function registrar(veredicto) {
   const rel = config.gate?.registry ?? ".git/harness-gate.json";
-  const abs = path.join(REPO_ROOT, rel);
+  const abs = rutaDeMarcador(rel);
   const git = (...args) => {
     const r = spawnSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", windowsHide: true });
     return r.status === 0 ? r.stdout.trim() : null;

@@ -8,7 +8,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { readInput, loadConfig, deny, allow, REPO_ROOT } from "./harness.mjs";
+import { readInput, loadConfig, deny, allow, rutaDeMarcador } from "./harness.mjs";
 
 const input = await readInput();
 const config = loadConfig();
@@ -17,7 +17,7 @@ if (!config) allow();
 // Si el propio hook ya bloqueó una vez y el agente sigue en loop, no insistir.
 if (input?.stop_hook_active) allow();
 
-const marker = path.join(REPO_ROOT, config.gate?.marker ?? ".git/gate-dirty");
+const marker = rutaDeMarcador(config.gate?.marker ?? ".git/gate-dirty");
 if (!fs.existsSync(marker)) allow();
 
 deny(

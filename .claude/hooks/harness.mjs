@@ -147,11 +147,38 @@ export function underAny(relPath, prefixes) {
   return (prefixes ?? []).some((p) => relPath === p || relPath.startsWith(p.endsWith("/") ? p : `${p}/`));
 }
 
+/**
+ * Carpeta de git REAL del repo. En un clon es `<raíz>/.git`; en un `git worktree`
+ * `.git` es un ARCHIVO con `gitdir: <ruta>` y la carpeta vive en otro lado (#818).
+ * Se lee el archivo y no se llama a `git rev-parse`: los hooks corren en cada turno.
+ */
+export function carpetaGit(root = REPO_ROOT) {
+  const punto = path.join(root, ".git");
+  try {
+    if (fs.statSync(punto).isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(punto, "utf8"));
+      if (m) return path.resolve(root, m[1].trim());
+    }
+  } catch {
+    /* sin .git: se devuelve la ruta de siempre y el que escriba verá el error real */
+  }
+  return punto;
+}
+
+/**
+ * Ruta absoluta de un marcador del arnés. Los que el config declara bajo `.git/` van
+ * a la carpeta de git real: `path.join(raíz, ".git/…")` chocaba en un worktree con EEXIST.
+ */
+export function rutaDeMarcador(rel, root = REPO_ROOT) {
+  const partes = rel.split(/[\\/]/);
+  return partes[0] === ".git" ? path.join(carpetaGit(root), ...partes.slice(1)) : path.join(root, rel);
+}
+
 /** Marca que hay código editado sin gate verde (lo lee el hook Stop). */
 export function markGateDirty(config) {
   const marker = config?.gate?.marker;
   if (!marker) return;
-  const abs = path.join(REPO_ROOT, marker);
+  const abs = rutaDeMarcador(marker);
   try {
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, new Date().toISOString());

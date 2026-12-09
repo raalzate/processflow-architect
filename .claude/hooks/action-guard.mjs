@@ -15,14 +15,14 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { readInput, loadConfig, deny, allow, targetPaths, REPO_ROOT } from "./harness.mjs";
+import { readInput, loadConfig, deny, allow, targetPaths, REPO_ROOT, rutaDeMarcador } from "./harness.mjs";
 
 const input = await readInput();
 const config = loadConfig();
 const spec = config?.askFirst;
 if (!spec?.marker) allow();
 
-const marker = path.join(REPO_ROOT, spec.marker);
+const marker = rutaDeMarcador(spec.marker);
 if (!fs.existsSync(marker)) allow();
 
 // Fuera del repo (scratchpad, temporales): escribir ahí es parte de pensar la respuesta.
