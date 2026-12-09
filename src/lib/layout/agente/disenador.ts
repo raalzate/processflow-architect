@@ -58,6 +58,12 @@ export interface DisenoOpts {
   laneOrder?: string[];
   /** Ronda de «Seguir mejorando»: más profundidad = más movimientos locales. */
   profundidad?: number;
+  /**
+   * Techo de tiempo de los movimientos LOCALES, contado desde que empiezan.
+   * Las disposiciones globales y el trazo son pocas y siempre corren: si el
+   * reloj fuera uno solo, una máquina lenta las gastaría todas y no quedaría
+   * nada para mover cajas —el resultado dependería del equipo—.
+   */
   presupuestoMs?: number;
   ahora?: () => number;
 }
@@ -219,9 +225,9 @@ const ubicada = (n: Nodo) => typeof n.x === "number" && typeof n.y === "number" 
 
 export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts: DisenoOpts = {}): Diseno {
   const ahora = opts.ahora ?? (() => Date.now());
-  const inicio = ahora();
   const profundidad = Math.max(1, opts.profundidad ?? 1);
-  const presupuesto = opts.presupuestoMs ?? 1500 * profundidad;
+  const presupuesto = opts.presupuestoMs ?? 4000 * profundidad;
+  let inicio = ahora();
   const queda = () => ahora() - inicio < presupuesto;
 
   const antes = corta(m0);
@@ -272,6 +278,7 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
     }
   }
 
+  inicio = ahora();
   // 2 · Grupos: ¿se lee mejor si dos contenedores cambian de lugar? Es lo
   // primero que prueba una persona cuando las líneas largas cruzan el dibujo.
   const grupos = mejor.nodes.filter((n) => !hoja(n) && !n.container && ubicada(n));
@@ -326,7 +333,7 @@ export function disenarDisposicion(m0: DiagramModel, notation: NotationId, opts:
   }
 
   // 4 · Trazo: escalonar sólo la relación que en recta pisa una caja.
-  if (queda()) {
+  {
     const r = disponerLegible(mejor, { ahora: opts.ahora ? () => 0 : undefined });
     const previa = mejorMedida;
     if (probar("trazo", "escalonar las relaciones que pisan una caja", r.model)) {

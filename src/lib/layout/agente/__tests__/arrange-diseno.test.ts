@@ -2,9 +2,10 @@
  * 031 (#826): `arrange_view` con el agente de disposición, el trazo de la vista
  * y la restauración de la geometría, por la misma puerta que usa la app.
  */
+// Corre la disposición entera sobre el diagrama de referencia: bajo la
+// instrumentación de cobertura del gate tarda varias veces más que en vivo.
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { AGENTE_C4 } from "./fixtures/agente-c4";
 import { fromMermaid } from "../../../mcp/from-mermaid";
 import { fromGraphData, toGraphData } from "../../../mcp/diagram-builder";
 import { applyViewEdit } from "../../../mcp/view-edit";
@@ -12,14 +13,14 @@ import { medir } from "../geometria";
 import { conTamanos } from "../ordenar";
 import type { GraphData } from "../../../types";
 
-const g0 = toGraphData(fromMermaid(readFileSync(join(__dirname, "fixtures/agente-c4.mmd"), "utf8"), ["c4"], { nombre: "Modelo" }).model);
+const g0 = toGraphData(fromMermaid(AGENTE_C4, ["c4"], { nombre: "Modelo" }).model);
 const coste = (g: GraphData) => medir(conTamanos(fromGraphData(g, "c4"), "c4")).coste;
 const ok = (r: ReturnType<typeof applyViewEdit>) => {
   if (!r.ok) throw new Error(r.error);
   return r;
 };
 
-describe("arrange depth design (031)", () => {
+describe("arrange depth design (031)", { timeout: 60_000 }, () => {
   it("diseña: baja el costo, informa antes → después y cierra cada hipótesis", () => {
     const r = ok(applyViewEdit(g0, { kind: "arrange", depth: "design" }, "c4"));
     expect(coste(r.graph)).toBeLessThan(coste(g0) * 0.6);

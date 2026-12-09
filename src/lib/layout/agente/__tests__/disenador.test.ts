@@ -5,9 +5,10 @@
  * El diagrama de referencia lo generó Claude Code para el pedido del reporte
  * (28 elementos, 41 relaciones): `fixtures/agente-c4.mmd`.
  */
+// Corre la disposición entera sobre el diagrama de referencia: bajo la
+// instrumentación de cobertura del gate tarda varias veces más que en vivo.
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { AGENTE_C4 } from "./fixtures/agente-c4";
 import { fromMermaid } from "../../../mcp/from-mermaid";
 import type { DiagramModel } from "../../../mcp/diagram-builder";
 import { LAYOUT_STRATEGIES } from "../../../mcp/layout-presets";
@@ -17,11 +18,10 @@ import { medir } from "../geometria";
 
 const reloj = () => 0;
 function referencia(): DiagramModel {
-  const mm = readFileSync(join(__dirname, "fixtures/agente-c4.mmd"), "utf8");
-  return conTamanos(fromMermaid(mm, ["c4"], { nombre: "Modelo" }).model, "c4");
+  return conTamanos(fromMermaid(AGENTE_C4, ["c4"], { nombre: "Modelo" }).model, "c4");
 }
 
-describe("disenarDisposicion (031)", () => {
+describe("disenarDisposicion (031)", { timeout: 60_000 }, () => {
   it("SC-001: sobre el diagrama de referencia baja el costo al menos 40 %", () => {
     const m = referencia();
     const d = disenarDisposicion(m, "c4", { ahora: reloj });

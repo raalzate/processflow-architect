@@ -2,9 +2,10 @@
  * Feature 031 (#826): el Constructor como agente de disposición. Con las frases
  * reales del reporte y el diagrama C4 de referencia (28 elementos, 41 relaciones).
  */
+// Corre la disposición entera sobre el diagrama de referencia: bajo la
+// instrumentación de cobertura del gate tarda varias veces más que en vivo.
 import { describe, it, expect, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { AGENTE_C4 } from "@/lib/layout/agente/__tests__/fixtures/agente-c4";
 import { runBuilderAgent, answerBuilderAgent, type BuilderAgentInput } from "@/lib/ai/builder-agent";
 import { applyViewEdit } from "@/lib/mcp/view-edit";
 import { fromMermaid } from "@/lib/mcp/from-mermaid";
@@ -13,8 +14,7 @@ import { medir } from "@/lib/layout/agente/geometria";
 import { conTamanos } from "@/lib/layout/agente/ordenar";
 import type { GraphData } from "@/lib/types";
 
-const FIXTURE = join(__dirname, "../../layout/agente/__tests__/fixtures/agente-c4.mmd");
-const inicial = (): GraphData => toGraphData(fromMermaid(readFileSync(FIXTURE, "utf8"), ["c4"], { nombre: "Modelo" }).model);
+const inicial = (): GraphData => toGraphData(fromMermaid(AGENTE_C4, ["c4"], { nombre: "Modelo" }).model);
 const coste = (g: GraphData) => medir(conTamanos(fromGraphData(g, "c4"), "c4")).coste;
 const geometria = (g: GraphData) =>
   JSON.stringify(
@@ -70,7 +70,7 @@ function input(l: ReturnType<typeof lienzo>, message: string, extra: Record<stri
   return entrada as unknown as Entrada;
 }
 
-describe("el Constructor diseña la disposición (031)", () => {
+describe("el Constructor diseña la disposición (031)", { timeout: 60_000 }, () => {
   it("«se cruzan líneas, evitar eso» corre el agente de disposición, no refinar", async () => {
     const l = lienzo();
     const antes = coste(l.estado.graph);
