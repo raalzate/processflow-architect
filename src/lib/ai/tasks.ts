@@ -21,6 +21,7 @@ import {
   promptSuggestNext,
   promptSuggestSpec,
   promptOrdenarBandas,
+  promptRevisarDisposicion,
   withReference,
   SYSTEM_PROMPT_DESIGNER,
 } from "@/lib/template-prompt";
@@ -30,6 +31,7 @@ import { tboxDe } from "@/lib/ontology/tbox";
 import { specFromLines, type ElementSpec } from "@/lib/element-spec";
 import { BUILDER_LOCAL_MAX_CHARS } from "./agent-engine";
 import { citaConRutaBase, lineaRutaBase } from "@/lib/source-base";
+import { leerPropuestas, type Propuesta } from "@/lib/layout/agente/revision";
 
 /**
  * Tipos que puede devolver la IA para una vista: los de SU notación. Sin
@@ -417,6 +419,25 @@ export const orderLanesTask: AiTask<
     // Lo que la IA no mencionó conserva su orden original, al final.
     return [...propuestas, ...conocidas.filter((b) => !propuestas.includes(b))];
   },
+};
+
+/**
+ * Revisión del lienzo por el modelo (#835): recibe lo que se ve (`informeVisual`)
+ * y propone «mover X junto a Y». El agente de disposición prueba y mide cada
+ * propuesta; el parse descarta nombres inventados, grupos y líneas mal formadas.
+ *
+ * `heavy`: razonar sobre la geometría de todo el lienzo es trabajo de modelo
+ * grande; en modo híbrido va a la nube.
+ */
+export const reviewLayoutTask: AiTask<{ informe: string; cajas: string[]; notation?: string }, Propuesta[]> = {
+  id: "review-layout",
+  tier: "heavy",
+  maxLocalChars: 8000,
+  buildPrompt: (i) => ({
+    prompt: promptRevisarDisposicion(i.informe, i.notation),
+    system: SYSTEM_PROMPT_DESIGNER,
+  }),
+  parse: (raw, input) => leerPropuestas(raw, input?.cajas ?? []),
 };
 
 export const bigPictureDescTask: AiTask<{ resumen: string; notation?: string }, string> = {

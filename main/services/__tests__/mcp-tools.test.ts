@@ -2839,6 +2839,13 @@ describe("arrange_view con agente de disposición (031)", () => {
     expect(pedidos[0]).toMatchObject({ kind: "arrange", depth: "design", round: 2, laneOrder: ["B", "A"], routing: "orthogonal" });
   });
 
+  it("#835: las propuestas de la revisión llegan tal cual", async () => {
+    pedidos.length = 0;
+    const proposals = [{ mover: "Claude API", juntoA: "Motor" }];
+    await t().call("arrange_view", { depth: "design", proposals });
+    expect(pedidos[0]).toMatchObject({ kind: "arrange", depth: "design", proposals });
+  });
+
   it("restore se parsea; un JSON roto se rechaza sin llegar a la app", async () => {
     pedidos.length = 0;
     await t().call("arrange_view", { restore: JSON.stringify({ nombre_proyecto: "P" }) });

@@ -14,6 +14,7 @@ import { LAYOUT_STRATEGIES } from "../../../mcp/layout-presets";
 import { disenarDisposicion } from "../disenador";
 import { conTamanos } from "../ordenar";
 import { medir } from "../geometria";
+import { corta } from "../disenador";
 
 const reloj = () => 0;
 function referencia(): DiagramModel {
@@ -26,8 +27,9 @@ describe("disenarDisposicion (031)", { timeout: 60_000 }, () => {
     const d = disenarDisposicion(m, "c4", { ahora: reloj });
     expect(d.mejoro).toBe(true);
     expect(d.despues.coste).toBeLessThanOrEqual(d.antes.coste * 0.6);
-    // La medida que reporta es la del modelo que entrega.
-    expect(Math.round(medir(d.model).coste)).toBe(Math.round(d.despues.coste));
+    // La medida que reporta es la del modelo que entrega: la perceptual del
+    // agente (#835), que suma a `medir` lo que ésta no ve.
+    expect(Math.round(corta(d.model).coste)).toBe(Math.round(d.despues.coste));
   });
 
   it("prueba cada disposición del registro y cierra cada hipótesis con su medida y decisión", () => {
@@ -82,7 +84,7 @@ describe("disenarDisposicion (031)", { timeout: 60_000 }, () => {
     for (const e of d.etapas) expect(e.parada.note).toBeTruthy();
     expect(d.etapas[d.etapas.length - 1].model).toBe(d.model);
     // Cada etapa mejora la anterior: es el camino que vio el humano.
-    const costes = d.etapas.map((e) => medir(e.model).coste);
+    const costes = d.etapas.map((e) => corta(e.model).coste);
     for (let i = 1; i < costes.length; i++) expect(costes[i]).toBeLessThan(costes[i - 1]);
   });
 

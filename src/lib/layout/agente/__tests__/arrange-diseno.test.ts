@@ -30,6 +30,17 @@ describe("arrange depth design (031)", { timeout: 60_000 }, () => {
     expect(r.paradas?.length).toBeGreaterThan(0);
   });
 
+  it("#835: las propuestas de la revisión se simulan y quedan en el informe", () => {
+    const r = ok(
+      applyViewEdit(
+        g0,
+        { kind: "arrange", depth: "design", proposals: [{ mover: "Claude API", juntoA: "Motor de Razonamiento" }] },
+        "c4"
+      )
+    );
+    expect(r.message).toMatch(/simulación .*con la revisión de la IA/);
+  });
+
   it("#833: trae las etapas alineadas con las paradas, y la última es la vista final", () => {
     const r = ok(applyViewEdit(g0, { kind: "arrange", depth: "design" }, "c4"));
     expect(r.etapas?.length).toBe(r.paradas?.length);

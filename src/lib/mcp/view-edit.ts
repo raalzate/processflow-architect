@@ -19,6 +19,7 @@ import { organizarVista } from "../layout/agente/organizar";
 import { disenarDisposicion, informeDeDiseno } from "../layout/agente/disenador";
 import { copiarGeometria, trazarVista, type Trazo } from "../layout/agente/geometria-grafo";
 import { conTamanos } from "../layout/agente/ordenar";
+import type { Propuesta } from "../layout/agente/revision";
 import type { AgentTarget } from "./agent-presence";
 import type { GraphData, GraphLink, GraphNode } from "../types";
 import type { ElementMetadata } from "../element-metadata";
@@ -115,14 +116,17 @@ export type ViewEdit =
    * Ordenar la GEOMETRÍA sin tocar la estructura. Sin más, ajusta contenedores
    * y cajas encimadas (#815). Con `depth: "design"` corre el agente de
    * disposición: hipótesis medidas y cerradas (031); `round` > 1 es «seguir
-   * mejorando». `routing` cambia el trazo de toda la vista; `restore` repone la
-   * geometría de un grafo dado (deshacer exacto).
+   * mejorando». `proposals` son movimientos que propuso la revisión del modelo
+   * («mover X junto a Y», #835): hipótesis que se miden como las demás.
+   * `routing` cambia el trazo de toda la vista; `restore` repone la geometría
+   * de un grafo dado (deshacer exacto).
    */
   | {
       kind: "arrange";
       depth?: "local" | "design";
       round?: number;
       laneOrder?: string[];
+      proposals?: Propuesta[];
       routing?: Trazo;
       restore?: GraphData;
     };
@@ -431,7 +435,11 @@ export function applyViewEdit(
   }
   if (edit.kind === "arrange" && edit.depth === "design") {
     const modelo = conTamanos(fromGraphData(actual, notaciones[0]), notaciones[0]);
-    const d = disenarDisposicion(modelo, notaciones[0], { profundidad: edit.round, laneOrder: edit.laneOrder });
+    const d = disenarDisposicion(modelo, notaciones[0], {
+      profundidad: edit.round,
+      laneOrder: edit.laneOrder,
+      propuestas: edit.proposals,
+    });
     return {
       ok: true,
       graph: d.mejoro ? copiarGeometria(actual, toGraphData(d.model)) : actual,
