@@ -74,6 +74,18 @@ describe("disenarDisposicion (031)", { timeout: 60_000 }, () => {
     for (const p of d.paradas) expect(p.note).toBeTruthy();
   });
 
+  // #833: el lienzo muestra al agente trabajar, una decisión por vez.
+  it("entrega una etapa por decisión adoptada, con su parada, y la última es el resultado", () => {
+    const d = disenarDisposicion(referencia(), "c4", { ahora: reloj });
+    expect(d.etapas.length).toBe(d.paradas.length);
+    expect(d.etapas.length).toBeGreaterThan(1);
+    for (const e of d.etapas) expect(e.parada.note).toBeTruthy();
+    expect(d.etapas[d.etapas.length - 1].model).toBe(d.model);
+    // Cada etapa mejora la anterior: es el camino que vio el humano.
+    const costes = d.etapas.map((e) => medir(e.model).coste);
+    for (let i = 1; i < costes.length; i++) expect(costes[i]).toBeLessThan(costes[i - 1]);
+  });
+
   it("no rompe la estructura: mismos elementos y relaciones", () => {
     const m = referencia();
     const d = disenarDisposicion(m, "c4", { ahora: reloj, profundidad: 2 });

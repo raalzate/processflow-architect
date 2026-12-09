@@ -123,6 +123,8 @@ const MemoizedAppHeader = React.memo(() => {
 //    `get_app_state` lo sirva al agente: sin esa ingesta previa, el agente
 //    exporta a ciegas y duplica o pisa el trabajo del humano.
 const NO_SEALED: readonly string[] = [];
+/** Pausa entre dos decisiones del agente de disposición: lo justo para seguirlo con la vista (#833). */
+const PAUSA_ETAPA_MS = 1100;
 const McpImportBridge = () => {
   const collaboration = useCollaboration();
   const {
@@ -149,6 +151,26 @@ const McpImportBridge = () => {
   // acercarlas a su vecina cuando la conecta) y el recorrido del cursor en curso.
   const creadasPorAgente = React.useRef(new Set<string>());
   const recorridoCursor = React.useRef<ReturnType<typeof setTimeout>[]>([]);
+  /**
+   * El agente de disposición trabajando a la vista (#833): cada decisión se
+   * aplica al lienzo con una pausa. Se recuerda el resultado final para que una
+   * edición que llegue a mitad de camino no parta de un estado intermedio.
+   */
+  const animacion = React.useRef<{
+    timers: ReturnType<typeof setTimeout>[];
+    destinoId: string;
+    final: GraphData;
+    guardar: (destinoId: string, graph: GraphData) => void;
+  } | null>(null);
+  /** Corta la animación en curso dejando su resultado final; devuelve qué quedó. */
+  const cortarAnimacion = React.useCallback(() => {
+    const a = animacion.current;
+    if (!a) return null;
+    a.timers.forEach(clearTimeout);
+    animacion.current = null;
+    a.guardar(a.destinoId, a.final);
+    return { destinoId: a.destinoId, final: a.final };
+  }, []);
   /** El cursor del agente pasa por cada parada; un recorrido nuevo corta el anterior. */
   const anunciarRecorrido = React.useCallback((agente: string, vistaId: string, paradas: AgentTarget[]) => {
     recorridoCursor.current.forEach(clearTimeout);
@@ -436,11 +458,14 @@ const McpImportBridge = () => {
         // en el momento, así que el lienzo lo muestra al aplicarse y no al
         // final de la corrida (FR-009).
         // El grafo que se edita y su notación: la vista pedida, o la abierta.
+        // Una edición nueva corta la animación de la anterior y parte de su
+        // resultado final, no del cuadro intermedio que quedó en el estado (#833).
+        const cortada = cortarAnimacion();
         const grafoDe = (pedido?: string) => {
           const destino = planViewEdit({ kind: "remove-element", name: "", view: pedido }, views, activeView ?? undefined);
           if (!destino.ok) return destino;
           const vista = views.find((v) => v.id === destino.id);
-          const base = destino.id === "design" ? graphData : vista?.graph;
+          const base = cortada?.destinoId === destino.id ? cortada.final : destino.id === "design" ? graphData : vista?.graph;
           if (!base) return { ok: false as const, error: `La vista "${destino.name}" no tiene un grafo que editar.` };
           const notacion = (vista?.notation ?? base.notation ?? DEFAULT_NOTATION_ID) as NotationId;
           // Todas las de la vista: en una multinotación la edición acepta los
@@ -534,6 +559,27 @@ const McpImportBridge = () => {
           const orden = r.paradas
             ? { graph: r.graph, paradas: r.paradas }
             : ordenarTrasEdicion(base, r.graph, notacion, { recientes: creadasPorAgente.current });
+          const abierta = destino.id === (activeView?.id ?? "design");
+          const etapas = r.etapas;
+          if (etapas?.length && r.paradas?.length === etapas.length && abierta) {
+            // El lienzo muestra el trabajo: cada decisión con el cursor encima (#833).
+            anunciarRecorrido(agente, destino.id, []);
+            const paradas = r.paradas;
+            animacion.current = {
+              destinoId: destino.id,
+              final: orden.graph,
+              guardar,
+              timers: etapas.map((g, i) =>
+                setTimeout(() => {
+                  guardar(destino.id, i === etapas.length - 1 ? orden.graph : g);
+                  liveCollaboration.current?.announceAgent(agente, destino.id, paradas[i]);
+                  if (i === etapas.length - 1) animacion.current = null;
+                }, i * PAUSA_ETAPA_MS)
+              ),
+            };
+            electron.mcpAppActionReply?.(id, { ok: true, message: `${r.message} (vista "${destino.name}")` });
+            return;
+          }
           guardar(destino.id, orden.graph);
           const idsBase = new Set([...(base.big_picture?.nodos ?? []), ...(base.agregados ?? []).flatMap((a) => a.nodos ?? [])].map((n) => n.id));
           for (const n of [...(orden.graph.big_picture?.nodos ?? []), ...(orden.graph.agregados ?? []).flatMap((a) => a.nodos ?? [])])
