@@ -18,7 +18,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-import { aiKeyStatus, remoteGenerate, setAiKey } from "../ai-remote";
+import { aiKeyStatus, REMOTE_TIMEOUT_MS, remoteGenerate, setAiKey } from "../ai-remote";
 
 const fetchMock = vi.fn();
 
@@ -97,5 +97,26 @@ describe("OpenAI tras extraer el cuerpo compartido", () => {
       model: "gpt-4o-mini",
       messages: [{ role: "user", content: "p" }],
     });
+  });
+});
+
+// #820: sin límite, un proveedor colgado dejaba al Constructor esperando para siempre.
+describe("límite de tiempo y largo de respuesta", () => {
+  it("cada llamada lleva señal de corte y un corte se informa claro", async () => {
+    setAiKey("anthropic", "sk-ant");
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    await expect(remoteGenerate({ provider: "anthropic", model: "claude-sonnet-4-5", prompt: "p" })).rejects.toThrow(
+      `Anthropic no respondió en ${REMOTE_TIMEOUT_MS / 1000} s.`
+    );
+  });
+
+  it("Anthropic no trunca a 1024 tokens una propuesta de arquitectura", async () => {
+    setAiKey("anthropic", "sk-ant");
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ content: [{ text: "ok" }] }) });
+    await remoteGenerate({ provider: "anthropic", model: "claude-sonnet-4-5", prompt: "p" });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).max_tokens).toBeGreaterThanOrEqual(8192);
   });
 });
