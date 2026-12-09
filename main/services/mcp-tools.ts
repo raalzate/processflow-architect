@@ -204,7 +204,9 @@ export interface McpToolsOptions {
     graph: GraphData,
     notation: NotationId,
     /** true ⇒ ACTUALIZAR la pestaña que ya se llama así, no agregar otra. */
-    replace?: boolean
+    replace?: boolean,
+    /** true ⇒ crear la pestaña SIN activarla (las de detalle del Constructor, #824). */
+    background?: boolean
   ) => Promise<boolean>;
   /**
    * Presente sólo en el modo app: entrega CÓDIGO MERMAID al renderer como una
@@ -3299,9 +3301,15 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
             .describe(
               "Con `replace`: true = quitar A PROPÓSITO los elementos y relaciones de la pestaña que lo entregado no trae. Sin esto, una entrega que pierde algo se rechaza con la lista."
             ),
+          background: z
+            .boolean()
+            .optional()
+            .describe(
+              "true crea la pestaña SIN cambiar la que el humano está mirando (p. ej. vistas de detalle que acompañan a una panorámica)."
+            ),
         },
       },
-      async ({ diagramId: diagramIdEntrada, viewName, replace, graph: graphEntrada, notation, project, allowRemovals }) => {
+      async ({ diagramId: diagramIdEntrada, viewName, replace, graph: graphEntrada, notation, project, allowRemovals, background }) => {
       // Reemplazar una pestaña que pierde relaciones o elementos se rechaza
       // ANTES de entregar (#636): la app aplica sin preguntar, y un grafo armado
       // de memoria omitía en silencio lo que el humano había dibujado.
@@ -3349,7 +3357,7 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
           const perdida = await perdidaAlReemplazar(nombre, directo);
           if (perdida) return fail(perdida);
         }
-        const entregada = await opts.exportViewToApp!(nombre, directo, notation as NotationId, replace);
+        const entregada = await opts.exportViewToApp!(nombre, directo, notation as NotationId, replace, background);
         if (!entregada) {
           return fail("La app no tiene ventana activa; abre Processflow Architect y reintenta.");
         }
@@ -3386,7 +3394,7 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
           if (perdida) return fail(perdida);
         }
 
-        const delivered = await opts.exportViewToApp!(name, graph, model.meta.notation, replace);
+        const delivered = await opts.exportViewToApp!(name, graph, model.meta.notation, replace, background);
         if (delivered) {
           // Los metadatos son del PROYECTO, no de la vista: la app los fusiona
           // al recibirla (ver `src/lib/mcp/project-meta.ts`). Se declara acá

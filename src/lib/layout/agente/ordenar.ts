@@ -18,7 +18,7 @@ import { isContainerType } from "../../mcp/catalog";
 import type { AgentTarget } from "../../mcp/agent-presence";
 import { problemas } from "./percepcion";
 import { repararLocal } from "./reparar";
-import { recorridoDeCambios } from "./recorrido";
+import { recorridoDeCambios, recorridoDeConstruccion } from "./recorrido";
 
 export interface OrdenDelAgente {
   graph: GraphData;
@@ -104,15 +104,26 @@ export function ordenarTrasEdicion(
     .map((p) => p.ids[0])
     .filter((id) => nuevas.has(id) || sinPos.has(id) || opts.recientes?.has(id));
   const aMover = [...new Set([...sinPos, ...estorban, ...conVecinaNueva])];
-  if (!aMover.length) return { ...sinCambio, paradas: recorridoDeCambios(mA, mD).paradas };
+  if (!aMover.length) return { ...sinCambio, paradas: paradasDe(mA, mD) };
 
   const rep = repararLocal(mD, aMover);
   const movidas = [...new Set([...rep.movidas, ...rep.empujadas])];
   return {
     graph: aplicarGeometria(despues, rep.model, new Set(movidas)),
-    paradas: recorridoDeCambios(mA, rep.model).paradas,
+    paradas: paradasDe(mA, rep.model),
     movidas,
   };
+}
+
+/** Una vista que estaba vacía se recorre como construcción; si no, por cambios (#824). */
+function paradasDe(antes: DiagramModel, despues: DiagramModel): AgentTarget[] {
+  const vacia = !antes.nodes.length;
+  return vacia ? recorridoDeConstruccion(despues) : recorridoDeCambios(antes, despues).paradas;
+}
+
+/** El recorrido de construcción de una pestaña recién creada por el agente (#824). */
+export function recorridoDeVistaNueva(graph: GraphData, notation: NotationId): AgentTarget[] {
+  return recorridoDeConstruccion(conTamanos(fromGraphData(graph, notation), notation));
 }
 
 /**

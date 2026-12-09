@@ -3,7 +3,7 @@ import { relayoutConMedida, toGraphData, fromGraphData } from "../../../mcp/diag
 import { applyViewEdit } from "../../../mcp/view-edit";
 import { FIXTURES } from "../../__tests__/fixtures";
 import type { GraphData } from "../../../types";
-import { ordenarTrasEdicion } from "../ordenar";
+import { ordenarTrasEdicion, recorridoDeVistaNueva } from "../ordenar";
 import { medir } from "../geometria";
 
 const fx = FIXTURES.find((f) => f.id === "cobranza-y-aplicacion-de-pagos")!;
@@ -38,5 +38,29 @@ describe("ordenarTrasEdicion", () => {
     const o = ordenarTrasEdicion(base, r.graph, notation);
     expect(o.movidas).toEqual([]);
     expect(o.graph).toBe(r.graph);
+  });
+});
+
+// #824: sobre una vista VACÍA el cursor no muestra «agregó X» de a uno (8 al
+// azar): recorre la construcción, contenedor por contenedor, en orden de lectura.
+describe("recorrido de construcción", () => {
+  const vacia = (g: GraphData): GraphData => ({ ...g, big_picture: { ...g.big_picture!, nodos: [] }, agregados: [], relaciones: [] } as GraphData);
+
+  it("una vista que estaba vacía se recorre por contenedor, con lo que armó en cada uno", () => {
+    const final = lienzo();
+    const o = ordenarTrasEdicion(vacia(final), final, notation);
+    const contenedores = (final.agregados ?? []).map((a) => a.nombre_agregado);
+    const notas = o.paradas.map((p) => p.note ?? "");
+    for (const c of contenedores.slice(0, 6)) expect(notas.some((n) => n.includes(`«${c}»`))).toBe(true);
+    expect(notas.every((n) => !n.startsWith("agregó «"))).toBe(true);
+    // Cada parada de contenedor selecciona lo que armó ahí.
+    expect(o.paradas[0].selectedIds.length).toBeGreaterThan(1);
+  });
+
+  it("el orden es de lectura: arriba antes que abajo", () => {
+    const final = lienzo();
+    const paradas = recorridoDeVistaNueva(final, notation);
+    const ys = paradas.map((p) => p.pointer!.y);
+    for (let i = 1; i < ys.length; i++) expect(ys[i]).toBeGreaterThanOrEqual(ys[i - 1] - 1);
   });
 });

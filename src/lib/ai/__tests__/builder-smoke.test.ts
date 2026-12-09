@@ -17,7 +17,7 @@ import { cuantosElementos } from "@/lib/ai/builder-creative";
 import type { GraphData } from "@/lib/types";
 import type { ToolSpec } from "@/lib/ai/builder-tools";
 import { MAX_BUILDER_STEPS } from "@/lib/ai/builder-run";
-import { NOTATION_IDS } from "@/lib/notations";
+import { NOTATION_IDS, notationTypes } from "@/lib/notations";
 
 /** Respuestas textuales del MCP real (copiadas de las trazas de la app). */
 const RESPUESTAS = {
@@ -1134,6 +1134,101 @@ describe("humo: constructor en dos modos (015)", () => {
       expect(r.state.pregunta).toBeUndefined();
       expect(r.reply).toMatch(/no siguió el protocolo/);
       expect(mcp.llamadas.filter((l) => l !== "get_app_state")).toEqual([]);
+    });
+  });
+  // #824: la validación decide. Un diagrama que excede el presupuesto se publica
+  // como panorámica + vistas de detalle, en vez de avisar «partilo» y publicarlo igual.
+  describe("un diagrama que excede el presupuesto se parte (#824)", () => {
+    const hojas = notationTypes("c4");
+    const CONT = notationTypes("c4", { includeContainers: true }).find((t) => !hojas.includes(t))!;
+    const HOJA = hojas[0];
+    const GRANDE = (() => {
+      const l = ["flowchart LR", `  actor["Cliente<br><i>${HOJA}</i>"]`];
+      ["Ventas", "Cobros", "Despacho"].forEach((c, i) => {
+        l.push(`  subgraph c${i}["${c}<br><i>${CONT}</i>"]`);
+        for (let j = 0; j < 4; j++) l.push(`    n${i}_${j}["${c} ${j}<br><i>${HOJA}</i>"]`);
+        l.push("  end");
+        for (let j = 0; j < 3; j++) l.push(`  n${i}_${j} -->|"paso"| n${i}_${j + 1}`);
+      });
+      l.push(`  n0_3 -->|"entrega"| n1_0`, `  n1_3 -->|"entrega"| n2_0`, `  n0_1 -->|"consulta"| n1_2`, `  actor -->|"compra"| n0_0`);
+      return "```mermaid\n" + l.join("\n") + "\n```";
+    })();
+
+    /** El MCP de la vista, más las pestañas que se crean y se borran. */
+    function conPestanas(inicial: GraphData | null) {
+      const mcp = mcpDeVista(inicial);
+      const pestanas = new Map<string, { graph: GraphData; background: boolean }>();
+      const base = mcp.callTool;
+      const callTool = async (name: string, args: Record<string, unknown>) => {
+        if (name === "export_as_view") {
+          mcp.llamadas.push(name);
+          pestanas.set(String(args.viewName), { graph: JSON.parse(String(args.graph)), background: Boolean(args.background) });
+          return { ok: true, texto: `✅ Vista "${args.viewName}" creada.` };
+        }
+        if (name === "delete_view") {
+          mcp.llamadas.push(name);
+          pestanas.delete(String(args.name));
+          return { ok: true, texto: "borrada" };
+        }
+        return base(name, args);
+      };
+      return { ...mcp, callTool, pestanas };
+    }
+    const deps = (mcp: ReturnType<typeof conPestanas>) => ({
+      listTools: async () => TOOLS_VISTA,
+      callTool: mcp.callTool,
+      generate: vi.fn(),
+      generarDiagrama: vi.fn().mockResolvedValue(GRANDE),
+    });
+
+    it("publica la panorámica en la vista y abre una pestaña de detalle por contenedor, sin activarlas", async () => {
+      const mcp = conPestanas(null);
+      const r = await runBuilderAgent({
+        ...baseVista,
+        message: "crear la arquitectura de ventas, cobros y despacho",
+        vista: { nombre: "Modelo", notation: "c4", graph: null },
+        deps: deps(mcp),
+      });
+      expect([...mcp.pestanas.keys()].sort()).toEqual(["Cobros", "Despacho", "Ventas"]);
+      expect([...mcp.pestanas.values()].every((p) => p.background)).toBe(true);
+      // La panorámica lleva menos relaciones que el diagrama entero (16).
+      expect((mcp.estado.graph as any).relaciones?.length ?? 0).toBeLessThan(16);
+      expect(r.reply).toMatch(/lo partí en una vista panorámica/);
+      expect(r.reply).toMatch(/Vistas de detalle abiertas en pestañas: .*«Cobros»/);
+    });
+
+    it("«Deshacer» también quita las pestañas de detalle", async () => {
+      const mcp = conPestanas(null);
+      const input = {
+        ...baseVista,
+        message: "crear la arquitectura de ventas, cobros y despacho",
+        vista: { nombre: "Modelo", notation: "c4" as const, graph: null },
+        deps: deps(mcp),
+      };
+      const r = await runBuilderAgent(input);
+      const deshacer = r.state.pregunta?.opciones.find((o) => o.accion === "deshacer");
+      expect(deshacer).toBeDefined();
+      await answerBuilderAgent(input, r.state, deshacer!.id);
+      expect(mcp.pestanas.size).toBe(0);
+    });
+
+    it("con la vista ocupada, las de detalle viajan con la confirmación y se crean al aceptar", async () => {
+      const mcp = conPestanas(vistaConMvc());
+      const input = {
+        ...baseVista,
+        message: "crear la arquitectura de ventas, cobros y despacho",
+        vista: { nombre: "Modelo", notation: "c4" as const, graph: mcp.estado.graph },
+        deps: deps(mcp),
+      };
+      const pausa = await runBuilderAgent(input);
+      expect(pausa.state.pregunta?.texto).toMatch(/abre 3 vista\(s\) de detalle/);
+      expect(mcp.pestanas.size).toBe(0);
+
+      const r = await resumeBuilderAgent(input, pausa.state, true);
+      // El «sí» reemplaza de verdad: antes el reemplazo se rechazaba por quitar lo que había.
+      expect(cuantosElementos(mcp.estado.graph)).toBeGreaterThan(2);
+      expect([...mcp.pestanas.keys()].sort()).toEqual(["Cobros", "Despacho", "Ventas"]);
+      expect(r.reply).toMatch(/Vistas de detalle abiertas/);
     });
   });
 });

@@ -60,7 +60,15 @@ import type { NotationId } from "../notations";
 import { tiposDeNotaciones } from "../multi-notation";
 import { classifyIntent, destinoDe, nombreLibre, opcionesDeModo, pideDisposicion, type Intencion } from "./builder-intent";
 import { planEditorCall } from "./builder-editor";
-import { runCreative, contextoMermaid, cuantosElementos, type CreativeResult } from "./builder-creative";
+import {
+  runCreative,
+  contextoMermaid,
+  cuantosElementos,
+  crearDetalles,
+  resumenDeDetalles,
+  type CreativeResult,
+  type DetallePendiente,
+} from "./builder-creative";
 import { builderAnswerTask, creativeDiagramTask, intentTask, refineDiagramTask } from "./tasks";
 import { hostBridge } from "@/lib/host-bridge";
 import { seccionDeDocumentos, type DocumentoDeContexto } from "./builder-documentos";
@@ -833,6 +841,7 @@ async function creativo(
       destino,
       ...(refinar ? { refinar: { historial: input.history } } : {}),
       ...(input.documentos?.length ? { documentos: input.documentos } : {}),
+      ocupados: input.vistas.map((v) => v.name),
     },
     {
       generar: (i) =>
@@ -847,8 +856,14 @@ async function creativo(
           view,
           ...(opts?.quita ? { allowRemovals: true } : {}),
         }),
-      crear: async (viewName, graph) =>
-        deps.callTool("export_as_view", { viewName, graph: JSON.stringify(graph), notation: vista.notation }),
+      crear: async (viewName, graph, opts) =>
+        deps.callTool("export_as_view", {
+          viewName,
+          graph: JSON.stringify(graph),
+          notation: vista.notation,
+          // Las de detalle se abren sin activarse: el humano sigue en la panorámica (#824).
+          ...(opts?.enSegundoPlano ? { background: true } : {}),
+        }),
       verificar: () => verificarLienzo(deps, input.allow),
     }
   );
@@ -859,7 +874,17 @@ async function creativo(
     // volver a pedírsela al modelo.
     const call: BuilderCall = {
       tool: "set_view_graph",
-      args: { graph: JSON.stringify(r.graph), view: r.vista },
+      args: {
+        graph: JSON.stringify(r.graph),
+        view: r.vista,
+        // El humano aceptó que esto REEMPLAZA la vista: quitar lo que había es lo
+        // que aprobó. Sin el permiso, `set_view_graph` lo rechazaba y el «sí»
+        // terminaba en «Sin cambios» (#824).
+        allowRemovals: true,
+        // Las vistas de detalle viajan con la confirmación y se crean si dice que
+        // sí (#824). No es un argumento de la herramienta: se separa antes.
+        ...(r.detalles?.length ? { detalles: JSON.stringify(r.detalles) } : {}),
+      },
     };
     const state = pendingConfirmation(startRun(), call, r.texto);
     paso({ type: "question", content: r.texto });
@@ -881,7 +906,14 @@ async function creativo(
       ? `Corrección aplicada en "${r.vista}".`
       : `Diagrama publicado en ${r.nueva ? "la pestaña nueva " : ""}"${r.vista}".`,
   });
-  const state = applyObservation(startRun(), publicada, { ok: true, texto: r.reply });
+  let state = applyObservation(startRun(), publicada, { ok: true, texto: r.reply });
+  // Cada vista de detalle queda en la traza como pestaña creada: así «Deshacer»
+  // también la quita (#824).
+  for (const d of r.detalles ?? []) {
+    const creada: BuilderCall = { tool: "export_as_view", args: { viewName: d.vista } };
+    if (d.ok) paso({ type: "action", tool: creada.tool, content: `Vista de detalle "${d.vista}".` });
+    state = applyObservation(state, creada, { ok: d.ok, texto: d.texto });
+  }
   return { reply: r.reply, steps, state };
 }
 
@@ -928,14 +960,35 @@ export async function resumeBuilderAgent(
 
   let siguiente = state;
   if (pedida) {
-    siguiente = await ejecutar(pedida, deps, state, (s) => {
+    const paso = (s: AgentStep) => {
       steps.push(s);
       input.onStep?.(s);
-    });
+    };
+    // Las vistas de detalle del creativo viajan en la llamada (#824): se separan
+    // antes de llamar a la herramienta, que no las conoce, y se crean después.
+    const { detalles: detallesJson, ...args } = pedida.args as Record<string, unknown>;
+    siguiente = await ejecutar({ ...pedida, args }, deps, state, paso);
     // Publicar el diagrama del modo creativo TERMINA la tarea: seguir el bucle
     // sería pedirle al modelo un turno para decir que ya está (015).
     if (pedida.tool === "set_view_graph") {
-      return conDeshacer({ reply: await cierre(siguiente, deps, input.allow), steps, state: siguiente }, respaldo);
+      const ultimo = siguiente.pasos[siguiente.pasos.length - 1];
+      let extra = "";
+      if (typeof detallesJson === "string" && ultimo?.ok) {
+        const pendientes = JSON.parse(detallesJson) as DetallePendiente[];
+        const notation = input.vista?.notation;
+        const creados = await crearDetalles(pendientes, {
+          crear: (viewName, graph) =>
+            deps.callTool("export_as_view", { viewName, graph: JSON.stringify(graph), notation, background: true }),
+        });
+        for (const d of creados) {
+          const creada: BuilderCall = { tool: "export_as_view", args: { viewName: d.vista } };
+          if (d.ok) paso({ type: "action", tool: creada.tool, content: `Vista de detalle "${d.vista}".` });
+          siguiente = applyObservation(siguiente, creada, { ok: d.ok, texto: d.texto });
+        }
+        extra = resumenDeDetalles(creados);
+      }
+      const reply = [await cierre(siguiente, deps, input.allow), extra].filter(Boolean).join("\n\n");
+      return conDeshacer({ reply, steps, state: siguiente }, respaldo);
     }
   }
   // Un "no" no cancela la corrida: el agente puede seguir por otro camino. Lo que

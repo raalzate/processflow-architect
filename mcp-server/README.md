@@ -213,7 +213,7 @@ está, y en el modo repo no existen.
 |---|---|
 | `export_to_app` | Escribe el `.json`; con la app abierta además crea o **actualiza** el proyecto en el lienzo. |
 | `use_project` **app** | Fijar a qué proyecto van las entregas. |
-| `export_as_view` **app** | Sumar (o actualizar, con `replace`) una pestaña del proyecto activo. |
+| `export_as_view` **app** | Sumar (o actualizar, con `replace`) una pestaña del proyecto activo. Con `background: true` la crea sin cambiar la pestaña que el humano mira. |
 | `export_mermaid_view` **app** | Sumar una pestaña de vista Mermaid. |
 | `move_project` · `rename_project` · `delete_project` **app** | Ordenar los proyectos de la app. |
 | `rename_view` · `delete_view` **app** | Renombrar o eliminar una pestaña (por nombre exacto). |

@@ -115,7 +115,7 @@ export interface ElectronAPI {
        * Presente cuando llega vía export_as_view: vista del proyecto activo.
        * `replace` ⇒ actualizar la pestaña que ya se llama así, no agregar otra.
        */
-      view?: { notation?: string; replace?: boolean };
+      view?: { notation?: string; replace?: boolean; background?: boolean };
       /** true cuando llega vía export_mermaid_view: crear vista Mermaid (content = código). */
       mermaid?: boolean;
       /**

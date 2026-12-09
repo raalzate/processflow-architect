@@ -21,12 +21,13 @@ import type { GraphData } from "../types";
 import type { NotationId } from "../notations";
 import { fromMermaid } from "../mcp/from-mermaid";
 import { toMermaid } from "../mcp/to-mermaid";
-import { fromGraphData, toGraphData, validate, type DiagramModel } from "../mcp/diagram-builder";
+import { fromGraphData, relayout, toGraphData, validate, type DiagramModel } from "../mcp/diagram-builder";
+import { partirSiExcede } from "../mcp/particion";
 import { qualityFindings, MAX_NODES } from "../mcp/quality";
 import { isContainerType } from "../mcp/catalog";
 import { plano } from "../mcp/tipo-notacion";
 import { loQueSePierde } from "../mcp/view-edit";
-import type { Destino } from "./builder-intent";
+import { nombreLibre, type Destino } from "./builder-intent";
 import type { DocumentoDeContexto } from "./builder-documentos";
 
 export interface CreativeDeps {
@@ -52,8 +53,15 @@ export interface CreativeDeps {
    * la propuesta saca cosas a propósito (una corrección que reemplaza piezas).
    */
   aplicar: (graph: GraphData, vista: string, opts?: { quita?: boolean }) => Promise<{ ok: boolean; texto: string }>;
-  /** Abre una pestaña NUEVA con el grafo (`export_as_view`). Sin esto, no hay destino `nueva`. */
-  crear?: (nombre: string, graph: GraphData) => Promise<{ ok: boolean; texto: string }>;
+  /**
+   * Abre una pestaña NUEVA con el grafo (`export_as_view`). Sin esto, no hay destino
+   * `nueva` ni partición. `enSegundoPlano`: la crea sin activarla (las de detalle, #824).
+   */
+  crear?: (
+    nombre: string,
+    graph: GraphData,
+    opts?: { enSegundoPlano?: boolean }
+  ) => Promise<{ ok: boolean; texto: string }>;
   /** Comprobación contra la app para el cierre (opcional). */
   verificar?: () => Promise<string | undefined>;
 }
@@ -80,6 +88,21 @@ export interface CreativeInput {
   refinar?: { historial?: { role: string; content: string }[] };
   /** Adjuntos del turno y contexto de referencia del proyecto (#822). */
   documentos?: DocumentoDeContexto[];
+  /** Nombres de vista ya usados: las de detalle no chocan con ellos (#824). */
+  ocupados?: string[];
+}
+
+/** Una vista de detalle lista para crear: lo que la confirmación guarda (#824). */
+export interface DetallePendiente {
+  nombre: string;
+  graph: GraphData;
+}
+
+/** Lo que pasó al crear cada vista de detalle. */
+export interface DetalleCreado {
+  vista: string;
+  ok: boolean;
+  texto: string;
 }
 
 /** `vista` es dónde quedó (o quedaría) la propuesta: el cierre y la confirmación la nombran. */
@@ -93,8 +116,18 @@ export type CreativeResult =
       nueva: boolean;
       /** Sólo en una corrección (#806): lo que cambió respecto de lo que había. */
       cambios?: CambiosDeVista;
+      /** Vistas de detalle creadas al partir (#824). */
+      detalles?: DetalleCreado[];
     }
-  | { kind: "confirmar"; texto: string; graph: GraphData; hallazgos: string[]; vista: string }
+  | {
+      kind: "confirmar";
+      texto: string;
+      graph: GraphData;
+      hallazgos: string[];
+      vista: string;
+      /** Se crean después de que el humano acepte (#824). */
+      detalles?: DetallePendiente[];
+    }
   | { kind: "error"; reply: string; hallazgos: string[] };
 
 /** Lo que una corrección dejó distinto, por NOMBRE (los ids cambian en la vuelta por Mermaid). */
@@ -332,10 +365,28 @@ export async function runCreative(
     };
   }
 
+  // La validación DECIDE (#824): si el diagrama excede el presupuesto de la
+  // notación y tiene por dónde cortar, se publica una panorámica y una vista de
+  // detalle por contenedor, en vez de avisar «partilo» y publicarlo igual. Una
+  // corrección no se parte: el humano está ajustando lo que ya tiene.
+  const particion = !corrige && deps.crear ? partirSiExcede(model) : null;
+  if (particion) model = particion.panoramica;
+
   // Limpieza determinista antes de publicar: fuera los contenedores vacíos que el
   // modelo local suele dejar (bandas fantasma que el humano lee como "sueltos").
   const limpieza = quitarContenedoresVacios(model);
   model = limpieza.model;
+  // Disposición MEDIDA (#824): de las estrategias que el asesor propone para este
+  // diagrama, la de menos cruces y líneas sobre cajas. Una corrección conserva la
+  // geometría que el humano ya ve: ahí no se rehace.
+  if (!corrige) model = disponerMedido(model);
+
+  const ocupados = [...(input.ocupados ?? []), nombre];
+  const detalles: DetallePendiente[] = (particion?.detalles ?? []).map((d) => {
+    const nombreDetalle = nombreLibre(d.nombre, ocupados);
+    ocupados.push(nombreDetalle);
+    return { nombre: nombreDetalle, graph: toGraphData(disponerMedido(quitarContenedoresVacios(d.model).model)) };
+  });
 
   const graph = toGraphData(model);
   const notaLimpieza = limpieza.quitados.length
@@ -347,6 +398,7 @@ export async function runCreative(
     `Propuesta: ${model.nodes.length} elemento(s) y ${model.edges.length} relación(es) en ${
       nueva ? "la pestaña nueva " : ""
     }"${nombre}".`,
+    particion?.motivo,
     aviso,
     notaLimpieza,
     (() => {
@@ -403,10 +455,11 @@ export async function runCreative(
     if (otra) {
       return {
         kind: "confirmar",
-        texto: `Esto reemplaza el contenido de la vista "${nombre}" (lo que se repita por nombre conserva su posición). ¿La publico?`,
+        texto: `Esto reemplaza el contenido de la vista "${nombre}" (lo que se repita por nombre conserva su posición)${conDetalles(detalles)}. ¿La publico?`,
         graph,
         hallazgos,
         vista: nombre,
+        ...(detalles.length ? { detalles } : {}),
       };
     }
     if (cuantosElementos(input.vista.graph)) {
@@ -414,25 +467,62 @@ export async function runCreative(
         kind: "confirmar",
         texto: `La vista "${nombre}" ya tiene ${cuantosElementos(
           input.vista.graph
-        )} elemento(s) y esto la reemplaza (lo que se repita por nombre conserva su posición). ¿La publico?`,
+        )} elemento(s) y esto la reemplaza (lo que se repita por nombre conserva su posición)${conDetalles(detalles)}. ¿La publico?`,
         graph,
         hallazgos,
         vista: nombre,
+        ...(detalles.length ? { detalles } : {}),
       };
     }
   }
 
   const r = nueva ? await deps.crear!(nombre, graph) : await deps.aplicar(graph, nombre);
   if (!r.ok) return { kind: "error", reply: `No pude publicarlo: ${r.texto}`, hallazgos };
+  const creados = await crearDetalles(detalles, deps);
 
   // La verificación mira la vista ACTIVA: para una pestaña nueva hablaría de otra cosa.
   const verificacion = nueva ? undefined : await deps.verificar?.();
   return {
     kind: "listo",
     graph,
-    reply: [resumen, r.texto, verificacion].filter(Boolean).join("\n\n"),
+    reply: [resumen, r.texto, resumenDeDetalles(creados), verificacion].filter(Boolean).join("\n\n"),
     hallazgos,
     vista: nombre,
     nueva,
+    ...(creados.length ? { detalles: creados } : {}),
   };
+}
+
+/** La estrategia de menos cruces entre las que el asesor propone (#824). */
+function disponerMedido(model: DiagramModel): DiagramModel {
+  return relayout(model, { strategy: "auto" });
+}
+
+const conDetalles = (detalles: DetallePendiente[]) =>
+  detalles.length ? ` y abre ${detalles.length} vista(s) de detalle` : "";
+
+/** Crea las vistas de detalle SIN activarlas: el humano se queda en la panorámica (#824). */
+export async function crearDetalles(
+  detalles: DetallePendiente[],
+  deps: Pick<CreativeDeps, "crear">
+): Promise<DetalleCreado[]> {
+  const creados: DetalleCreado[] = [];
+  for (const d of detalles) {
+    const r = await deps.crear!(d.nombre, d.graph, { enSegundoPlano: true });
+    creados.push({ vista: d.nombre, ok: r.ok, texto: r.texto });
+  }
+  return creados;
+}
+
+/** Qué vistas de detalle quedaron y cuáles no, para el cierre. */
+export function resumenDeDetalles(creados: DetalleCreado[]): string {
+  if (!creados.length) return "";
+  const bien = creados.filter((c) => c.ok).map((c) => `«${c.vista}»`);
+  const mal = creados.filter((c) => !c.ok).map((c) => `«${c.vista}» (${c.texto.slice(0, 120)})`);
+  return [
+    bien.length ? `Vistas de detalle abiertas en pestañas: ${bien.join(", ")}.` : "",
+    mal.length ? `No pude abrir: ${mal.join("; ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }

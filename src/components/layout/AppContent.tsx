@@ -42,7 +42,7 @@ import {
 } from "@/lib/mcp/proyectos";
 import { applyViewEdit } from "@/lib/mcp/view-edit";
 import { planPointAt, presenciaDeEdicion, type AgentTarget } from "@/lib/mcp/agent-presence";
-import { ordenarTrasEdicion } from "@/lib/layout/agente/ordenar";
+import { ordenarTrasEdicion, recorridoDeVistaNueva } from "@/lib/layout/agente/ordenar";
 import { artifactBodyMarkdown } from "@/lib/artifacts/to-markdown";
 import { readStoredArtifacts } from "@/context/AgentContext";
 import { readStoredCustomViews } from "@/context/ViewsContext";
@@ -671,8 +671,14 @@ const McpImportBridge = () => {
               name,
               graph: content as GraphData,
               notation: view.notation as NotationId | undefined,
-              activate: true,
+              // Una vista de detalle acompaña a la panorámica: no le saca la pestaña al humano (#824).
+              activate: !view.background,
             });
+            // La pestaña que el humano va a mirar se recorre como se armó: contenedor por contenedor (#824).
+            if (id && !view.background) {
+              const notacionNueva = (view.notation ?? (content as GraphData).notation ?? DEFAULT_NOTATION_ID) as NotationId;
+              anunciarRecorrido("Agente", id, recorridoDeVistaNueva(content as GraphData, notacionNueva));
+            }
           }
           if (!id) throw new Error("Se alcanzó el límite de vistas del proyecto.");
           // Una vista no tiene notas, hotspots ni responsables: son del PROYECTO.

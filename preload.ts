@@ -80,7 +80,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       expectedContext?: { projectId?: string | null; branchId?: string };
       name: string;
       content: any;
-      view?: { notation?: string; replace?: boolean };
+      view?: { notation?: string; replace?: boolean; background?: boolean };
       mermaid?: boolean;
       target?: { project: string };
     }) => void
