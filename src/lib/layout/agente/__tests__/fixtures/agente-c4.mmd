@@ -1,0 +1,84 @@
+flowchart LR
+    equipo["Equipo<br><i>Persona</i>"]
+    mentor["Mentor Senior<br><i>Persona</i>"]
+    claudeApi["Claude API<br><i>Sistema Externo</i>"]
+    repoRemoto["Repositorio Remoto<br><i>Sistema Externo</i>"]
+
+    subgraph agente["Agente de IA Corporativo<br><i>Límite de Sistema</i>"]
+        subgraph nucleo["Núcleo de Razonamiento<br><i>Límite de Contenedor</i>"]
+            gateway["Gateway de Canales<br><i>Componente</i>"]
+            chat["Canal Chat<br><i>Componente</i>"]
+            email["Canal Email<br><i>Componente</i>"]
+            razonador["Motor de Razonamiento<br><i>Componente</i>"]
+            terminal["Herramienta Terminal<br><i>Componente</i>"]
+            navegador["Herramienta Navegador<br><i>Componente</i>"]
+            archivos["Herramienta Archivos<br><i>Componente</i>"]
+            memoria["Memoria Persistente<br><i>Base de Datos</i>"]
+            alma["Alma (Skills)<br><i>Componente</i>"]
+        end
+
+        subgraph arnes["Arnés de Control<br><i>Límite de Contenedor</i>"]
+            config["Config<br><i>Componente</i>"]
+            frenos["Frenos de Seguridad<br><i>Componente</i>"]
+            firma["Firma Humana<br><i>Componente</i>"]
+            gatePruebas["Gate de Pruebas<br><i>Componente</i>"]
+            panel["Panel en Vivo<br><i>Componente</i>"]
+            diagnostico["Diagnóstico<br><i>Componente</i>"]
+            loop["Loop Autónomo<br><i>Componente</i>"]
+            cola["Cola de Tareas<br><i>Base de Datos</i>"]
+        end
+
+        subgraph computo["Caja de Cómputo<br><i>Límite de Contenedor</i>"]
+            modeloLocal["Modelo Local<br><i>Contenedor</i>"]
+            repoPiloto["Repositorio Piloto<br><i>Base de Datos</i>"]
+            llavero["Llavero de Secretos<br><i>Base de Datos</i>"]
+        end
+    end
+
+    equipo -->|"conversa por"| chat
+    equipo -->|"escribe a"| email
+    equipo -->|"observa en"| panel
+    mentor -->|"aprueba en"| firma
+    mentor -->|"supervisa en"| panel
+
+    chat -->|"entrega mensajes a"| gateway
+    email -->|"entrega mensajes a"| gateway
+    gateway -->|"enruta pedidos a"| razonador
+    gateway -->|"encola tareas en"| cola
+    razonador -->|"responde vía"| gateway
+
+    razonador -->|"ejecuta comandos con"| terminal
+    razonador -->|"navega con"| navegador
+    razonador -->|"lee y escribe con"| archivos
+    razonador -->|"recuerda en"| memoria
+    razonador -->|"carga skills de"| alma
+    razonador -->|"infiere con"| claudeApi
+    razonador -->|"infiere localmente con"| modeloLocal
+
+    loop -->|"toma tareas de"| cola
+    loop -->|"dispara ciclos en"| razonador
+    config -->|"parametriza"| razonador
+    config -->|"parametriza"| loop
+    config -->|"define límites de"| frenos
+
+    terminal -->|"pasa por"| frenos
+    navegador -->|"pasa por"| frenos
+    archivos -->|"pasa por"| frenos
+    frenos -->|"escala acciones riesgosas a"| firma
+    firma -->|"autoriza a"| razonador
+
+    terminal -->|"opera sobre"| repoPiloto
+    archivos -->|"modifica"| repoPiloto
+    gatePruebas -->|"valida cambios en"| repoPiloto
+    gatePruebas -->|"exige firma en"| firma
+    repoPiloto -->|"publica commits en"| repoRemoto
+    terminal -->|"usa credenciales de"| llavero
+    navegador -->|"usa credenciales de"| llavero
+    razonador -->|"obtiene API key de"| llavero
+
+    diagnostico -->|"inspecciona"| razonador
+    diagnostico -->|"inspecciona"| loop
+    diagnostico -->|"reporta a"| panel
+    loop -->|"publica estado en"| panel
+    cola -->|"muestra pendientes en"| panel
+    frenos -->|"alerta en"| panel

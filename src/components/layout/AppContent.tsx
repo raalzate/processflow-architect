@@ -529,7 +529,11 @@ const McpImportBridge = () => {
             return;
           }
           // Lo nuevo se ubica junto a sus vecinas sin mover lo del humano (#815).
-          const orden = ordenarTrasEdicion(base, r.graph, notacion, { recientes: creadasPorAgente.current });
+          // Una edición que ya decidió la geometría y su recorrido —el agente de
+          // disposición, el trazo, deshacer— no se vuelve a reacomodar (031).
+          const orden = r.paradas
+            ? { graph: r.graph, paradas: r.paradas }
+            : ordenarTrasEdicion(base, r.graph, notacion, { recientes: creadasPorAgente.current });
           guardar(destino.id, orden.graph);
           const idsBase = new Set([...(base.big_picture?.nodos ?? []), ...(base.agregados ?? []).flatMap((a) => a.nodos ?? [])].map((n) => n.id));
           for (const n of [...(orden.graph.big_picture?.nodos ?? []), ...(orden.graph.agregados ?? []).flatMap((a) => a.nodos ?? [])])

@@ -2823,3 +2823,28 @@ describe("registerProcessflowTools · get_screen y point_at", () => {
     expect(pedidos).toEqual([{ kind: "point-at", element: "Pago", note: "voy a partirlo", hide: undefined, view: undefined }]);
   });
 });
+
+// 031 (#826): el agente de disposición, el trazo y la restauración viajan a la app.
+describe("arrange_view con agente de disposición (031)", () => {
+  const pedidos: any[] = [];
+  const t = () =>
+    toolsFor({
+      readApp: async () => ({ ok: false, error: "no hace falta" }),
+      actOnApp: async (req: any) => (pedidos.push(req), { ok: true, message: "hecho" }),
+    });
+
+  it("depth, round, laneOrder y routing llegan tal cual", async () => {
+    pedidos.length = 0;
+    await t().call("arrange_view", { depth: "design", round: 2, laneOrder: ["B", "A"], routing: "orthogonal" });
+    expect(pedidos[0]).toMatchObject({ kind: "arrange", depth: "design", round: 2, laneOrder: ["B", "A"], routing: "orthogonal" });
+  });
+
+  it("restore se parsea; un JSON roto se rechaza sin llegar a la app", async () => {
+    pedidos.length = 0;
+    await t().call("arrange_view", { restore: JSON.stringify({ nombre_proyecto: "P" }) });
+    expect(pedidos[0].restore).toEqual({ nombre_proyecto: "P" });
+    const r = await t().call("arrange_view", { restore: "{roto" });
+    expect(r.isError).toBe(true);
+    expect(pedidos).toHaveLength(1);
+  });
+});
