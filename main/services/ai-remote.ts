@@ -84,16 +84,41 @@ export interface RemoteGenerateArgs {
   system?: string;
 }
 
+/**
+ * Tope de una llamada a la nube (#820). Sin él, un proveedor colgado dejaba al
+ * Constructor esperando para siempre. Es TOTAL y no de inactividad porque la
+ * respuesta llega de una vez: tiene que alcanzar para una propuesta larga.
+ */
+export const REMOTE_TIMEOUT_MS = 300_000;
+
+/** Largo máximo pedido a Anthropic: con 1024 una propuesta de arquitectura salía truncada (#820). */
+export const ANTHROPIC_MAX_TOKENS = 16_000;
+
+const NOMBRE: Record<RemoteProvider, string> = {
+  gemini: 'Gemini',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  openrouter: 'OpenRouter',
+};
+
 /** Genera texto con el proveedor remoto elegido. Lanza con mensaje claro. */
 export async function remoteGenerate(args: RemoteGenerateArgs): Promise<string> {
   const { provider, model, prompt, system } = args;
   const key = decryptKey(provider);
   if (!key) throw new Error(`No hay llave configurada para ${provider}. Agrégala en Ajustes.`);
 
-  if (provider === 'gemini') return callGemini(key, model, prompt, system);
-  if (provider === 'openai') return callOpenAI(key, model, prompt, system);
-  if (provider === 'anthropic') return callAnthropic(key, model, prompt, system);
-  if (provider === 'openrouter') return callOpenRouter(key, model, prompt, system);
+  const signal = AbortSignal.timeout(REMOTE_TIMEOUT_MS);
+  try {
+    if (provider === 'gemini') return await callGemini(key, model, prompt, system, signal);
+    if (provider === 'openai') return await callOpenAI(key, model, prompt, system, signal);
+    if (provider === 'anthropic') return await callAnthropic(key, model, prompt, system, signal);
+    if (provider === 'openrouter') return await callOpenRouter(key, model, prompt, system, signal);
+  } catch (e) {
+    if ((e as { name?: string })?.name === 'TimeoutError') {
+      throw new Error(`${NOMBRE[provider]} no respondió en ${REMOTE_TIMEOUT_MS / 1000} s.`);
+    }
+    throw e;
+  }
   throw new Error('proveedor no soportado');
 }
 
@@ -111,7 +136,13 @@ function chatCompletionBody(model: string, prompt: string, system?: string) {
   };
 }
 
-async function callGemini(key: string, model: string, prompt: string, system?: string): Promise<string> {
+async function callGemini(
+  key: string,
+  model: string,
+  prompt: string,
+  system: string | undefined,
+  signal: AbortSignal
+): Promise<string> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(key)}`;
@@ -121,6 +152,7 @@ async function callGemini(key: string, model: string, prompt: string, system?: s
   if (system) body.systemInstruction = { parts: [{ text: system }] };
   const res = await fetch(url, {
     method: 'POST',
+    signal,
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -129,9 +161,16 @@ async function callGemini(key: string, model: string, prompt: string, system?: s
   return (data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join('') ?? '').trim();
 }
 
-async function callOpenAI(key: string, model: string, prompt: string, system?: string): Promise<string> {
+async function callOpenAI(
+  key: string,
+  model: string,
+  prompt: string,
+  system: string | undefined,
+  signal: AbortSignal
+): Promise<string> {
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
+    signal,
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify(chatCompletionBody(model, prompt, system)),
   });
@@ -144,9 +183,16 @@ async function callOpenAI(key: string, model: string, prompt: string, system?: s
  * OpenRouter: API compatible con OpenAI y un catálogo de modelos detrás de una
  * llave. `X-Title` identifica la app en su panel de uso; no lleva datos del usuario.
  */
-async function callOpenRouter(key: string, model: string, prompt: string, system?: string): Promise<string> {
+async function callOpenRouter(
+  key: string,
+  model: string,
+  prompt: string,
+  system: string | undefined,
+  signal: AbortSignal
+): Promise<string> {
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
+    signal,
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${key}`,
@@ -159,9 +205,16 @@ async function callOpenRouter(key: string, model: string, prompt: string, system
   return (data?.choices?.[0]?.message?.content ?? '').trim();
 }
 
-async function callAnthropic(key: string, model: string, prompt: string, system?: string): Promise<string> {
+async function callAnthropic(
+  key: string,
+  model: string,
+  prompt: string,
+  system: string | undefined,
+  signal: AbortSignal
+): Promise<string> {
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
+    signal,
     headers: {
       'content-type': 'application/json',
       'x-api-key': key,
@@ -169,7 +222,7 @@ async function callAnthropic(key: string, model: string, prompt: string, system?
     },
     body: JSON.stringify({
       model,
-      max_tokens: 1024,
+      max_tokens: ANTHROPIC_MAX_TOKENS,
       ...(system ? { system } : {}),
       messages: [{ role: 'user', content: prompt }],
     }),

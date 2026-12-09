@@ -137,6 +137,9 @@ describe("buildGenerateLaunch", () => {
     // #462: stream-json para medir inactividad y leer el costo del `result`.
     expect(l.args[l.args.indexOf("--output-format") + 1]).toBe("stream-json");
     expect(l.args).toContain("--verbose");
+    // #820: sin parciales el CLI calla hasta tener la respuesta entera y una generación
+    // larga caía en el corte de inactividad aunque estuviera escribiendo.
+    expect(l.args).toContain("--include-partial-messages");
     expect(l.args[l.args.indexOf("--max-turns") + 1]).toBe("1");
     expect(l.args[l.args.indexOf("--tools") + 1]).toBe("");
     expect(JSON.parse(l.args[l.args.indexOf("--mcp-config") + 1])).toEqual({ mcpServers: {} });

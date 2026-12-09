@@ -8,6 +8,8 @@ import {
   cliStatus,
   corridasVivas,
   generateWithCli,
+  IDLE_TIMEOUT_MS,
+  inactividadDeGeneracion,
   resolveCli,
   resolveCliAsync,
   prepararCwd,
@@ -218,6 +220,32 @@ describe("generateWithCli", () => {
     const callado: Spawn = () => procesoFalso().p;
     const r = await generateWithCli(input, deps(callado, { idleTimeoutMs: 15, killGraceMs: 10_000 }));
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining("no respondió") });
+  });
+
+  // #820: lo que el CLI escribe por stderr (avisos, progreso) también es señal de vida.
+  it("la actividad en stderr también cuenta como vida", async () => {
+    const spawn: Spawn = () => {
+      const { p, stdout, stderr } = procesoFalso();
+      let n = 0;
+      const tic = setInterval(() => {
+        stderr.emit("data", "pensando…\n");
+        if (++n === 6) {
+          clearInterval(tic);
+          stdout.emit("data", JSON.stringify({ type: "result", subtype: "success", result: "tarde" }) + "\n");
+          p.emit("close", 0);
+        }
+      }, 8);
+      return p;
+    };
+    expect(await generateWithCli(input, deps(spawn, { idleTimeoutMs: 20 }))).toEqual({ ok: true, text: "tarde" });
+  });
+
+  // #820: `codex exec --json` no manda texto parcial: entrega el mensaje entero al final.
+  it("Codex genera con más margen de silencio que los CLI que mandan parciales", () => {
+    expect(inactividadDeGeneracion("claude", {})).toBe(IDLE_TIMEOUT_MS);
+    expect(inactividadDeGeneracion("agy", {})).toBe(IDLE_TIMEOUT_MS);
+    expect(inactividadDeGeneracion("codex", {})).toBeGreaterThanOrEqual(300_000);
+    expect(inactividadDeGeneracion("codex", { idleTimeoutMs: 7 })).toBe(7);
   });
 
   it("sin binario no lanza nada", async () => {

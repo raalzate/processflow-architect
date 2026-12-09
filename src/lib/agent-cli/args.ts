@@ -139,12 +139,15 @@ export function buildGenerateLaunch(input: GenerateInput): Launch {
       command: "claude",
       // Prompt por stdin (#462). `stream-json`: el CLI escribe eventos mientras
       // trabaja, así el timeout mide INACTIVIDAD y no el total, y el `result`
-      // trae el costo para el tope de gasto.
+      // trae el costo para el tope de gasto. Sin `--include-partial-messages` el
+      // CLI calla hasta tener la respuesta ENTERA: una generación larga caía en el
+      // corte de inactividad aunque estuviera escribiendo (#820).
       stdin: input.prompt,
       args: [
         "--output-format",
         "stream-json",
         "--verbose",
+        "--include-partial-messages",
         "--max-turns",
         "1",
         "--tools",

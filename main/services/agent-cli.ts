@@ -34,6 +34,16 @@ import { CLI_IDS, CLI_INFO, type ChatEvent, type CliId, type CliStatus } from ".
 
 /** Sin eventos durante este tiempo se da por colgado y se mata. */
 export const IDLE_TIMEOUT_MS = 120_000;
+/**
+ * Codex en `exec --json` no manda texto parcial: el mensaje llega entero al final.
+ * Una generación larga puede pasar minutos sin un evento sin estar colgada (#820).
+ */
+export const CODEX_GENERATE_IDLE_MS = 300_000;
+
+/** Silencio tolerado al GENERAR con cada CLI; `deps.idleTimeoutMs` manda (tests). */
+export function inactividadDeGeneracion(cli: CliId, deps: Pick<Deps, "idleTimeoutMs">): number {
+  return deps.idleTimeoutMs ?? (cli === "codex" ? CODEX_GENERATE_IDLE_MS : IDLE_TIMEOUT_MS);
+}
 /** `--version`, `auth status` y la búsqueda en la shell: comandos cortos (#462). */
 export const SHORT_TIMEOUT_MS = 5_000;
 /** Tras un SIGTERM, cuánto se espera antes del SIGKILL (#462). */
@@ -343,7 +353,11 @@ export async function runAgentCli(
     rearmar();
   };
   p.stdout?.on("data", (d: Buffer | string) => procesar(String(d)));
-  p.stderr?.on("data", (d: Buffer | string) => (stderr += String(d)));
+  // stderr también es señal de vida (#820), igual que al generar.
+  p.stderr?.on("data", (d: Buffer | string) => {
+    stderr += String(d);
+    rearmar();
+  });
 
   return new Promise<RunResult>((resolve) => {
     let listo = false;
@@ -375,7 +389,7 @@ export async function generateWithCli(input: GenerateInput, deps: Deps = {}): Pr
   const bin = await resolveCliAsync(input.cli, deps);
   if (!bin) return { ok: false, error: noInstalado(input.cli) };
   const id = `gen-${++seqGen}`;
-  const idle = deps.idleTimeoutMs ?? IDLE_TIMEOUT_MS;
+  const idle = inactividadDeGeneracion(input.cli, deps);
   return new Promise((resolve) => {
     let listo = false;
     const fin = (r: GenerateResult) => {
@@ -402,7 +416,11 @@ export async function generateWithCli(input: GenerateInput, deps: Deps = {}): Pr
       stdout += String(d);
       rearmar();
     });
-    p.stderr?.on("data", (d: Buffer | string) => (stderr += String(d)));
+    // stderr también es señal de vida: avisos y progreso del CLI salen por ahí (#820).
+    p.stderr?.on("data", (d: Buffer | string) => {
+      stderr += String(d);
+      rearmar();
+    });
     p.on("error", (e) => fin({ ok: false, error: e.message }));
     p.on("close", (code) => {
       const r = resultText(input.cli, stdout);
