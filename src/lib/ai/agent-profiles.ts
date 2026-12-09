@@ -64,6 +64,7 @@ export const BUILDER_TOOLS = {
     "add_view_edge",
     "update_view_edge",
     "set_view_graph",
+    "arrange_view",
     "manage_collaboration",
   ],
   /** Limpiar: lo que quita trabajo hecho. Todo esto pasa por confirmación humana. */

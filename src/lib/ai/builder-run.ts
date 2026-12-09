@@ -142,6 +142,7 @@ const TOCAN_EL_LIENZO = new Set([
   "update_view_edge",
   "remove_view_edge",
   "set_view_graph",
+  "arrange_view",
 ]);
 
 /** Herramientas que cambian el modelo (las demás sólo miran). */
@@ -165,6 +166,7 @@ const ESCRIBEN = new Set([
   "update_view_edge",
   "remove_view_edge",
   "set_view_graph",
+  "arrange_view",
 ]);
 
 /**
@@ -264,6 +266,8 @@ function frase(call: BuilderCall, diagramaNombre?: string): string {
       return `Diagrama "${nombre}" creado.`;
     case "relayout_diagram":
       return "Diagrama reacomodado.";
+    case "arrange_view":
+      return "Vista ordenada: contenedores ajustados y cajas sin encimarse.";
     // Modo editor (015): el efecto está en la vista del humano, no en el workspace.
     case "add_view_element":
       return `Elemento "${nombre}" agregado a la vista${call.args.type ? ` (${String(call.args.type)})` : ""}.`;
@@ -647,6 +651,7 @@ const EDITAN_LA_VISTA = new Set([
   "update_view_edge",
   "remove_view_edge",
   "set_view_graph",
+  "arrange_view",
 ]);
 
 const mismo = (a?: string, b?: string) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();

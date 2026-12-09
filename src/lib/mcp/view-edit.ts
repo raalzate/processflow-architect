@@ -15,6 +15,7 @@
  * borraba al humano el trabajo de acomodar el diagrama.
  */
 
+import { organizarVista } from "../layout/agente/organizar";
 import type { GraphData, GraphLink, GraphNode } from "../types";
 import type { ElementMetadata } from "../element-metadata";
 import { isNotationContainer, type NotationId } from "../notations";
@@ -105,7 +106,9 @@ export type ViewEdit =
    * `merge: true` parchea (lo del humano se conserva); una spec vacía sin merge
    * borra la que hubiera, igual que en la ficha.
    */
-  | { kind: "set-spec"; name: string; spec: unknown; merge?: boolean };
+  | { kind: "set-spec"; name: string; spec: unknown; merge?: boolean }
+  /** Ordenar la GEOMETRÍA sin tocar la estructura (#815): contenedores y cajas encimadas. */
+  | { kind: "arrange" };
 
 export type ViewEditResult =
   | { ok: true; graph: GraphData; message: string }
@@ -381,6 +384,16 @@ export function applyViewEdit(
   notation: NotationId | readonly NotationId[]
 ): ViewEditResult {
   const notaciones = listaDeNotaciones(notation);
+  if (edit.kind === "arrange") {
+    const o = organizarVista(actual, notaciones[0]);
+    return {
+      ok: true,
+      graph: o.graph,
+      message: o.movidas.length
+        ? `Vista ordenada: ajusté ${o.movidas.length} caja(s) o contenedor(es) sin tocar el resto.`
+        : "La vista ya estaba ordenada: no encontré cajas encimadas ni contenedores que ajustar.",
+    };
+  }
   if (edit.kind === "set-graph") {
     // La forma primero: contar los elementos de algo que no tiene la forma de un
     // grafo es donde reventaba, y el mensaje útil es el de la forma.

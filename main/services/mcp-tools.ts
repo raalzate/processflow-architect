@@ -3706,6 +3706,17 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
     );
 
     server.registerTool(
+      "arrange_view",
+      {
+        title: "Ordenar la disposición de una vista",
+        description:
+          "Ordena la GEOMETRÍA de una vista sin tocar su estructura: ajusta cada contenedor a sus elementos (los óvalos, para que nada quede afuera), separa contenedores encimados y reubica las cajas encimadas. Lo que no estorba no se mueve. Usala para «mejorá los óvalos», «ordená el lienzo», «se enciman»: set_view_graph no puede, conserva la posición vieja de cada caja.",
+        inputSchema: { ...vista },
+      },
+      async ({ view }) => editar({ kind: "arrange", view })
+    );
+
+    server.registerTool(
       "add_view_edge",
       {
         title: "Relacionar dos elementos de una vista",

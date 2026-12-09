@@ -224,6 +224,7 @@ está, y en el modo repo no existen.
 |---|---|
 | `point_at` **app** | Señalar un elemento con tu cursor y una nota, u ocultarlo (`hide`). |
 | `add_view_element` · `update_view_element` · `remove_view_element` **app** | Agregar, corregir o quitar un elemento de una vista, sin reemplazar la pestaña. |
+| `arrange_view` **app** | Ordenar la geometría de una vista (contenedores ajustados, cajas sin encimarse) sin tocar su estructura. |
 | `add_view_edge` · `update_view_edge` · `remove_view_edge` **app** | Lo mismo con las relaciones; `invert` da vuelta la flecha. |
 | `add_subview` **app** | Crear la vista de detalle de un elemento y enlazarlo a ella. |
 | `set_view_element_spec` **app** | Escribir la spec de una caja de la vista. |
