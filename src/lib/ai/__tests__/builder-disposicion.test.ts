@@ -147,3 +147,34 @@ describe("el Constructor diseña la disposición (031)", { timeout: 60_000 }, ()
     expect(trazos(l.estado.graph)).toEqual(previos);
   });
 });
+
+// #835: el modelo (Claude Code o la IA configurada) revisa el lienzo y propone
+// movimientos; el agente de disposición los prueba y los mide.
+describe("la revisión del modelo en el Constructor (#835)", { timeout: 60_000 }, () => {
+  it("le pasa al modelo lo que se ve y sus propuestas viajan a arrange_view", async () => {
+    const l = lienzo();
+    const propuestas = [{ mover: "Claude API", juntoA: "Motor de Razonamiento" }];
+    const revisarDisposicion = vi.fn().mockResolvedValue(propuestas);
+    const i = input(l, "mejorá las líneas, organizá mejor el lienzo", { revisarDisposicion });
+    const r = await runBuilderAgent(i);
+
+    expect(revisarDisposicion).toHaveBeenCalledTimes(1);
+    const [entrada, ctx] = revisarDisposicion.mock.calls[0];
+    expect(entrada.informe).toContain("Grupos:");
+    expect(entrada.cajas).toContain("Claude API");
+    expect(ctx.mode).toBe("remote");
+    const arrange = l.llamadas.find((c) => c.name === "arrange_view");
+    expect(arrange?.args.proposals).toEqual(propuestas);
+    expect(r.steps.some((s) => /La IA revisó el lienzo y propone: mover «Claude API» junto a «Motor de Razonamiento»/.test(s.content))).toBe(true);
+  });
+
+  it("si la revisión falla, diseña igual sin ella y lo dice", async () => {
+    const l = lienzo();
+    const revisarDisposicion = vi.fn().mockRejectedValue(new Error("sin red"));
+    const r = await runBuilderAgent(input(l, "se cruzan las líneas, arreglalo", { revisarDisposicion }));
+    expect(r.steps.some((s) => s.content === "Sigo sin la revisión de la IA: sin red")).toBe(true);
+    const arrange = l.llamadas.find((c) => c.name === "arrange_view");
+    expect(arrange).toBeDefined();
+    expect(arrange?.args.proposals).toBeUndefined();
+  });
+});

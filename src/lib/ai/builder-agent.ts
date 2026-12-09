@@ -70,7 +70,10 @@ import {
   type CreativeResult,
   type DetallePendiente,
 } from "./builder-creative";
-import { builderAnswerTask, creativeDiagramTask, intentTask, orderLanesTask, refineDiagramTask } from "./tasks";
+import { builderAnswerTask, creativeDiagramTask, intentTask, orderLanesTask, refineDiagramTask, reviewLayoutTask } from "./tasks";
+import { cajasMovibles, informeVisual, type Propuesta } from "../layout/agente/revision";
+import { conTamanos } from "../layout/agente/ordenar";
+import { fromGraphData } from "../mcp/diagram-builder";
 import { hostBridge } from "@/lib/host-bridge";
 import { seccionDeDocumentos, type DocumentoDeContexto } from "./builder-documentos";
 
@@ -117,6 +120,14 @@ export interface BuilderDeps {
     input: Parameters<NonNullable<typeof orderLanesTask.buildPrompt>>[0],
     ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
   ) => Promise<string[]>;
+  /**
+   * Revisión del lienzo por el modelo (#835): lee lo que se ve y propone
+   * «mover X junto a Y». El agente de disposición las prueba y las mide.
+   */
+  revisarDisposicion?: (
+    input: Parameters<NonNullable<typeof reviewLayoutTask.buildPrompt>>[0],
+    ctx: { mode: AiMode; provider?: RemoteProvider; model?: string }
+  ) => Promise<Propuesta[]>;
 }
 
 export interface BuilderAgentInput {
@@ -206,6 +217,8 @@ export const defaultBuilderDeps: BuilderDeps = {
   cliDisponible: () => cliAvailable(),
   // Tarea ligera: devuelve NOMBRES en orden, nunca coordenadas; la medida decide si se usa.
   sugerirOrden: async (input, ctx) => (await route(orderLanesTask, input, ctx)).output,
+  // Sólo nombres de cajas, nunca coordenadas: el parse descarta lo inventado.
+  revisarDisposicion: async (input, ctx) => (await route(reviewLayoutTask, input, ctx)).output,
 };
 
 const SYSTEM = [
@@ -1091,7 +1104,7 @@ async function disponer(
     type: "decision",
     content:
       ronda === 1
-        ? "Modo disposición: es un pedido de geometría. Pruebo disposiciones, orden de grupos, intercambios y trazo, mido cada hipótesis y me quedo con lo que baja los cruces."
+        ? "Modo disposición: es un pedido de geometría. La IA revisa el lienzo; pruebo disposiciones, orden de grupos, movimientos de cajas y trazo en varias simulaciones, mido cada hipótesis con lo que ve una persona y me quedo con lo que mejora."
         : `Modo disposición, ronda ${ronda}: sigo desde la disposición actual con movimientos más amplios.`,
   });
 
@@ -1113,9 +1126,36 @@ async function disponer(
     }
   }
 
+  // La revisión del modelo: mira lo que se ve y propone movimientos como una
+  // persona. Cada ronda, sobre el lienzo actual; la medida decide (#835).
+  let proposals: Propuesta[] | undefined;
+  if (graph && deps.revisarDisposicion) {
+    const notation = (input.vista?.notation ?? "ddd") as NotationId;
+    try {
+      const modelo = conTamanos(fromGraphData(graph, notation), notation);
+      proposals = await deps.revisarDisposicion(
+        { informe: informeVisual(modelo), cajas: cajasMovibles(modelo), notation },
+        { mode: input.mode, provider: input.provider, model: input.model }
+      );
+      paso({
+        type: "observation",
+        content: proposals.length
+          ? `La IA revisó el lienzo y propone: ${proposals.map((p) => `mover «${p.mover}» junto a «${p.juntoA}»`).join("; ")}. Las simulo con y sin esas propuestas.`
+          : "La IA revisó el lienzo y no propuso movimientos que pueda probar.",
+      });
+    } catch (e: any) {
+      paso({ type: "observation", content: `Sigo sin la revisión de la IA: ${e?.message ?? e}` });
+    }
+  }
+
   const call: BuilderCall = {
     tool: "arrange_view",
-    args: { depth: "design", round: ronda, ...(laneOrder?.length ? { laneOrder } : {}) },
+    args: {
+      depth: "design",
+      round: ronda,
+      ...(laneOrder?.length ? { laneOrder } : {}),
+      ...(proposals?.length ? { proposals } : {}),
+    },
   };
   paso({ type: "action", tool: call.tool, content: `${call.tool}(${JSON.stringify(call.args)})` });
   let obs: { ok: boolean; texto: string };

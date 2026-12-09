@@ -202,6 +202,20 @@ Contenido:
 ${resumen}
 Responde SOLO los nombres separados por " | ", exactamente como están escritos arriba, sin añadir ni inventar ninguno.`;
 
+/**
+ * Revisión del lienzo (#835): el modelo mira lo que se ve —dónde quedó cada
+ * grupo y caja, qué líneas se cruzan, cuáles son largas— y propone movimientos
+ * como los haría una persona. El código los prueba y los mide: una propuesta
+ * mala se descarta sola, así que esto puede ser audaz.
+ */
+export const promptRevisarDisposicion = (informe: string, notation?: NotationId | string) =>
+  `Eres ${frameOf(notation).analystRole} y cuidas que los diagramas se lean de un vistazo. Mira cómo quedó este lienzo y propón hasta 5 movimientos de cajas que haría una persona para que se lea mejor: acercar una caja suelta a lo que conecta, sacar del medio la que provoca cruces, juntar las que se hablan entre sí.
+Reglas: no muevas grupos; una caja que está dentro de un grupo sólo puede moverse dentro de su grupo; usa los nombres exactos.
+Lienzo:
+${informe}
+Responde SOLO líneas con este formato, una por movimiento, empezando por el que más ayuda:
+mover: <caja> | junto a: <caja>`;
+
 /** Descripción general del diagrama a partir de un resumen de sus elementos. */
 export const promptBigPictureDescription = (resumen: string, notation?: NotationId | string) =>
   `Eres ${frameOf(notation).analystRole}. Resume en 2 o 3 frases el propósito general de este diagrama.
