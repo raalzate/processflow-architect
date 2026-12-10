@@ -27,6 +27,8 @@ import { disponerLegible, esGeometriaManual } from "../legible";
 import { cajasDelModelo, idDeRelacion, relacionesDelModelo } from "../modelo";
 import { rutarRelaciones } from "../routing";
 import { cajas, centro, interseccion, medir, rutasDe, seCortan, segmentoPisaCaja, trazos, type Caja } from "./geometria";
+import { bandas, moverBanda } from "./bandas";
+import { compactar } from "./compactar";
 import { conTamanos } from "./ordenar";
 import { percibir } from "./perceptual";
 import type { Propuesta } from "./revision";
@@ -50,6 +52,12 @@ export interface MedidaCorta {
   quiebres: number;
   /** Cajas fuera de la grilla de su grupo (#835). */
   desalineadas: number;
+  /** Pares de grupos que se pisan (#841). */
+  gruposEncimados: number;
+  /** Cajas que el lienzo le daría a otro grupo (#841). */
+  robadas: number;
+  /** Títulos de grupo tapados (#841). */
+  titulosTapados: number;
   coste: number;
 }
 
@@ -135,6 +143,16 @@ const PESO_SOBRE_CAJA_EXTRA = 0.4;
 const PESO_QUIEBRE = 0.3;
 /** Una caja fuera de la grilla se lee como un descuido: pesa como un cruce. */
 const PESO_DESALINEADA = 1;
+/**
+ * Lo que rompe el dibujo, no sólo lo enreda (#841): un grupo encima de otro
+ * pesa como dos cajas encimadas —tapa todo lo que tiene debajo—; una caja que
+ * el lienzo le daría a otro grupo cambia el modelo, como sacarla del suyo; un
+ * título tapado se lee mal, como un cruce. Con pesos menores el agente cambió
+ * cuatro grupos encimados por 24 cruces menos.
+ */
+const PESO_GRUPOS_ENCIMADOS = 6;
+const PESO_ROBADA = 2;
+const PESO_TITULO = 1;
 
 export const corta = (m: DiagramModel): MedidaCorta => {
   const x = medir(m);
@@ -151,12 +169,18 @@ export const corta = (m: DiagramModel): MedidaCorta => {
     largo: Math.round(p.largo),
     quiebres: p.quiebresDeMas,
     desalineadas: p.desalineadas,
+    gruposEncimados: p.gruposEncimados,
+    robadas: p.robadas,
+    titulosTapados: p.titulosTapados,
     coste:
       x.coste +
       p.crucesEnExtremo +
       PESO_SOBRE_CAJA_EXTRA * x.sobreCaja +
       PESO_QUIEBRE * p.quiebresDeMas +
       PESO_DESALINEADA * p.desalineadas +
+      PESO_GRUPOS_ENCIMADOS * p.gruposEncimados +
+      PESO_ROBADA * p.robadas +
+      PESO_TITULO * p.titulosTapados +
       PESO_GRUPO_AJENO * p.atraviesaGrupo + PESO_BORDE * p.porBorde + PESO_LARGO * p.largo,
   };
 };
@@ -175,6 +199,9 @@ export function compararMedidas(a: MedidaCorta, b: MedidaCorta): string {
     ["largo de las líneas", a.largo, b.largo],
     ["vueltas de más", a.quiebres, b.quiebres],
     ["cajas desalineadas", a.desalineadas, b.desalineadas],
+    ["grupos encimados", a.gruposEncimados, b.gruposEncimados],
+    ["cajas que cambiarían de grupo", a.robadas, b.robadas],
+    ["títulos de grupo tapados", a.titulosTapados, b.titulosTapados],
   ] as const;
   const cambios = partes.filter(([, x, y]) => x !== y).map(([n, x, y]) => `${n} ${x}→${y}`);
   if (cambios.length) return cambios.join(" · ");
@@ -184,6 +211,8 @@ export function compararMedidas(a: MedidaCorta, b: MedidaCorta): string {
 
 /** Por qué una hipótesis no sirve, en palabras de quien mira el lienzo. */
 function porQueNo(h: MedidaCorta, mejor: MedidaCorta): string {
+  if (h.gruposEncimados > mejor.gruposEncimados) return `encima ${h.gruposEncimados} par(es) de grupos`;
+  if (h.robadas > mejor.robadas) return `${h.robadas} caja(s) quedarían en otro grupo`;
   if (h.encimadas > mejor.encimadas) return `encima ${h.encimadas} caja(s)`;
   if (h.fuera > mejor.fuera) return `saca ${h.fuera} caja(s) de su contenedor`;
   if (h.cruces > mejor.cruces) return `más cruces (${h.cruces} contra ${mejor.cruces})`;
@@ -576,6 +605,20 @@ function simular(arranque: Arranque, notation: NotationId, opts: DisenoOpts, pro
   };
 
   inicio = ahora();
+  // 1b · Compactar (#841): la disposición de partida deja filas y columnas
+  // vacías; quitarlas antes de mover cajas acorta todas las líneas a la vez.
+  {
+    const previa = mejorMedida;
+    const c = compactar(mejor);
+    if (probar("mover", "quitar los espacios vacíos", c)) {
+      marcar({
+        pointer: centroDe(mejor),
+        selectedIds: [],
+        note: `junté lo que estaba separado por espacios vacíos: ${compararMedidas(previa, mejorMedida)}`,
+      });
+    }
+  }
+
   // 2 · Grupos: ¿se lee mejor si dos contenedores cambian de lugar? Es lo
   // primero que prueba una persona cuando las líneas largas cruzan el dibujo.
   const grupos = mejor.nodes.filter((n) => !hoja(n) && !n.container && ubicada(n));
@@ -593,6 +636,41 @@ function simular(arranque: Arranque, notation: NotationId, opts: DisenoOpts, pro
         });
       }
     }
+
+  // 2b · Franjas (#841): llevar una franja entera junto a lo que conecta. Por
+  // cada franja se mide cada posición y se queda la mejor; dos pasadas, porque
+  // mover una cambia dónde conviene la siguiente.
+  for (let pasada = 0; pasada < 2; pasada++) {
+    let movio = false;
+    for (const b of bandas(mejor)) {
+      if (!queda()) break;
+      const actual = bandas(mejor);
+      const desde = actual.findIndex((x) => x.id === b.id);
+      if (desde < 0) continue;
+      const opciones = actual
+        .map((_, k) => k)
+        .filter((k) => k !== desde)
+        // Se mide con las líneas ya escalonadas: en recta una franja movida
+        // atraviesa las de en medio y pierde contra cualquier lienzo ruteado.
+        .map((k) => ({ k, m: disponerLegible(moverBanda(mejor, b.nombre, k), { ahora: opts.ahora ? () => 0 : undefined }).model }))
+        .map((o) => ({ ...o, c: corta(o.m).coste }))
+        .sort((x, y) => x.c - y.c);
+      if (!opciones.length) continue;
+      const previa = mejorMedida;
+      const { k, m } = opciones[0];
+      if (probar("orden", `llevar la franja «${b.nombre}» a la posición ${k + 1}`, m)) {
+        movio = true;
+        const g = m.nodes.find((x) => x.id === b.id)!;
+        marcar({
+          pointer: { x: Math.round(g.x! + 40), y: Math.round(g.y! + 14) },
+          selectedIds: [b.id],
+          anchorId: b.id,
+          note: `llevé la franja «${b.nombre}» junto a lo que conecta: ${compararMedidas(previa, mejorMedida)}`,
+        });
+      }
+    }
+    if (!movio) break;
+  }
 
   // 3 · La revisión del modelo: «mover X junto a Y». Se prueban los huecos
   // libres más cercanos a Y (y el lugar de las hermanas de X pegadas a Y) y se
@@ -711,6 +789,19 @@ function simular(arranque: Arranque, notation: NotationId, opts: DisenoOpts, pro
         selectedIds: [n.id],
         anchorId: n.id,
         note: `alineé «${actual.nombre}»: ${compararMedidas(previa, mejorMedida)}`,
+      });
+    }
+  }
+
+  // 4c · Compactar otra vez: cada «junto a» deja libre el lugar de donde salió.
+  {
+    const previa = mejorMedida;
+    const c = compactar(mejor);
+    if (probar("mover", "quitar los espacios que dejaron los movimientos", c)) {
+      marcar({
+        pointer: centroDe(mejor),
+        selectedIds: [],
+        note: `cerré los espacios que dejaron los movimientos: ${compararMedidas(previa, mejorMedida)}`,
       });
     }
   }

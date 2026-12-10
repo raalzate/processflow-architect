@@ -37,6 +37,19 @@ export interface Perceptual {
    * aunque no se encime con nada.
    */
   desalineadas: number;
+  /**
+   * Pares de grupos que se pisan. En el lienzo los grupos no se anidan: dos que
+   * se tocan se leen como uno metido en el otro y se tapan los títulos.
+   */
+  gruposEncimados: number;
+  /**
+   * Cajas que el lienzo le asignaría a otro grupo: pertenece el que más la
+   * cubre (≥50 %, `containment.ts`). Que quede «dentro» del suyo no alcanza si
+   * otro se le encimó.
+   */
+  robadas: number;
+  /** Grupos con la franja del título pisada por algo que no es suyo. */
+  titulosTapados: number;
 }
 
 /** Diferencia de centros por debajo de la cual dos cajas están en la misma fila o columna. */
@@ -55,6 +68,12 @@ const PEGADO_POR_FUERA = 16;
 const PEGADO_POR_DENTRO = 34;
 /** Tramos más cortos que esto junto a un borde son la entrada o salida del grupo. */
 const TRAMO_POR_BORDE = 40;
+/** La regla del lienzo para adoptar una caja (`containment.ts`, MIN_COBERTURA). */
+const COBERTURA = 0.5;
+/** La franja del título de un grupo: alto y ancho que ocupa el rótulo. */
+const TITULO_ALTO = 28;
+const TITULO_ANCHO = 320;
+
 /** Margen hacia adentro: rozar el borde de un grupo al pasar no es atravesarlo. */
 const MARGEN_GRUPO = 12;
 
@@ -176,5 +195,53 @@ export function percibir(m: DiagramModel): Perceptual {
     if (casi) desalineadas++;
   }
 
-  return { crucesEnExtremo, atraviesaGrupo, porBorde, largo: largo / ancho, quiebresDeMas, desalineadas };
+  let gruposEncimados = 0;
+  for (let i = 0; i < grupos.length; i++)
+    for (let j = i + 1; j < grupos.length; j++) {
+      const [a, b] = [grupos[i], grupos[j]];
+      // Un anidamiento declarado en el modelo no es un descuido.
+      if (a.container === b.id || b.container === a.id) continue;
+      if (area(a, b) > 0) gruposEncimados++;
+    }
+
+  let robadas = 0;
+  for (const c of hojas) {
+    let duena: Caja | undefined;
+    let mejor = 0;
+    for (const g of grupos) {
+      const s = area(c, g);
+      if (s < COBERTURA * c.width * c.height) continue;
+      if (s > mejor || (s === mejor && duena && g.width * g.height < duena.width * duena.height)) {
+        duena = g;
+        mejor = s;
+      }
+    }
+    if ((duena?.id ?? undefined) !== (c.container && porId.get(c.container)?.esContenedor ? c.container : undefined)) robadas++;
+  }
+
+  let titulosTapados = 0;
+  for (const g of grupos) {
+    const franja = { x: g.x, y: g.y, width: Math.min(g.width, TITULO_ANCHO), height: TITULO_ALTO };
+    const propios = (o: Caja) => linaje(o.id).has(g.id);
+    if (cs.some((o) => o.id !== g.id && !propios(o) && !linaje(g.id).has(o.id) && area(franja, o) > 0)) titulosTapados++;
+  }
+
+  return {
+    crucesEnExtremo,
+    atraviesaGrupo,
+    porBorde,
+    largo: largo / ancho,
+    quiebresDeMas,
+    desalineadas,
+    gruposEncimados,
+    robadas,
+    titulosTapados,
+  };
+}
+
+/** Área de la intersección de dos rectángulos; 0 si no se tocan. */
+function area(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }): number {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
 }
