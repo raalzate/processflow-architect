@@ -12,8 +12,11 @@
  * los mide y cierra cada uno como hipótesis. Una propuesta mala se descarta con
  * su medida: lo peor que puede pasar es que no sirva, nunca que empeore el lienzo.
  */
-import type { DiagramModel } from "../../mcp/diagram-builder";
+import { fromGraphData, type DiagramModel } from "../../mcp/diagram-builder";
 import { isContainerType } from "../../mcp/catalog";
+import type { NotationId } from "../../notations";
+import type { GraphData } from "../../types";
+import { conTamanos } from "./ordenar";
 import { cajas, centro, segmentoPisaCaja, trazos, type Caja } from "./geometria";
 import { crucesVisibles } from "./perceptual";
 
@@ -40,6 +43,19 @@ function zona(c: Caja, x0: number, y0: number, w: number, h: number): string {
 /** Las cajas que la revisión puede mover o nombrar: todo lo que no es un grupo. */
 export const cajasMovibles = (m: DiagramModel): string[] =>
   m.nodes.filter((n) => !isContainerType(n.tipo_elemento)).map((n) => n.nombre);
+
+/**
+ * Lo que recibe el modelo para revisar una vista. El chat del Constructor y el
+ * menú Organizar (#837) le cuentan lo mismo: que una puerta mire otro lienzo
+ * que la otra es cómo se separan sin que nadie lo note.
+ */
+export function entradaDeRevision(
+  graph: GraphData,
+  notation: NotationId
+): { informe: string; cajas: string[]; notation: NotationId } {
+  const modelo = conTamanos(fromGraphData(graph, notation), notation);
+  return { informe: informeVisual(modelo), cajas: cajasMovibles(modelo), notation };
+}
 
 /**
  * Lo que ve una persona en el lienzo, en palabras: dónde quedó cada grupo y cada

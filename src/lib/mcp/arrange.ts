@@ -24,6 +24,8 @@ import {
   type LayoutOptions,
 } from "./diagram-builder";
 import type { RecomendacionDeLayout } from "./layout-advisor";
+import { compararModelos, type Comparacion } from "../layout/agente/comparar";
+import { conTamanos } from "../layout/agente/ordenar";
 
 export interface ArrangedBox {
   x: number;
@@ -53,6 +55,11 @@ export interface ArrangeResult {
   legibilidad: MedidaComparada;
   /** El presupuesto de tiempo se agotó y esto es lo mejor hallado (FR-016). */
   parcial: boolean;
+  /**
+   * Lo que ve una persona antes y después (#837). Si `empeora`, el lienzo no
+   * debe cambiar: la opción no le sirve a ESTE diagrama.
+   */
+  comparacion: Comparacion;
 }
 
 export interface ArrangeOptions extends LayoutOptions {
@@ -126,5 +133,7 @@ export function arrangeGraphData(
     edges[claves[i]] = { midpoints: e.midpoints, routing: "orthogonal" };
   });
 
-  return { nodes, containers, edges, legibilidad, parcial };
+  const notacion = ((notation as NotationId) || (graph.notation as NotationId) || "ddd") as NotationId;
+  const comparacion = compararModelos(conTamanos(model, notacion), conTamanos(dispuesto, notacion));
+  return { nodes, containers, edges, legibilidad, parcial, comparacion };
 }

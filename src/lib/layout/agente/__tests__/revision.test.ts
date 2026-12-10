@@ -3,8 +3,8 @@
  * «mover X junto a Y». El parse no deja pasar cajas inventadas ni grupos.
  */
 import { describe, expect, it } from "vitest";
-import { addContainer, addEdge, addNode, emptyDiagram, type DiagramModel } from "../../../mcp/diagram-builder";
-import { cajasMovibles, informeVisual, leerPropuestas, MAX_PROPUESTAS } from "../revision";
+import { addContainer, addEdge, addNode, emptyDiagram, toGraphData, type DiagramModel } from "../../../mcp/diagram-builder";
+import { cajasMovibles, entradaDeRevision, informeVisual, leerPropuestas, MAX_PROPUESTAS } from "../revision";
 
 function lienzo(): DiagramModel {
   let m = emptyDiagram({ nombre_proyecto: "P", notation: "c4" });
@@ -82,5 +82,15 @@ describe("leerPropuestas (#835)", () => {
     const muchas = Array.from({ length: 10 }, (_, i) => `mover: C${i} | junto a: C${i + 1}`).join("\n");
     const nombres = Array.from({ length: 11 }, (_, i) => `C${i}`);
     expect(leerPropuestas(muchas, nombres)).toHaveLength(MAX_PROPUESTAS);
+  });
+});
+
+describe("entradaDeRevision (#837)", () => {
+  it("el chat y el menú Organizar le cuentan al modelo lo mismo", () => {
+    const e = entradaDeRevision(toGraphData(lienzo()), "c4");
+    expect(e.notation).toBe("c4");
+    expect(e.informe).toContain("Cajas sueltas");
+    expect(e.cajas).toEqual(expect.arrayContaining(["Motor", "Claude API", "Equipo"]));
+    expect(e.cajas).not.toContain("Núcleo");
   });
 });
