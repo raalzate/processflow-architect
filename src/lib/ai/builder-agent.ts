@@ -71,9 +71,7 @@ import {
   type DetallePendiente,
 } from "./builder-creative";
 import { builderAnswerTask, creativeDiagramTask, intentTask, orderLanesTask, refineDiagramTask, reviewLayoutTask } from "./tasks";
-import { cajasMovibles, informeVisual, type Propuesta } from "../layout/agente/revision";
-import { conTamanos } from "../layout/agente/ordenar";
-import { fromGraphData } from "../mcp/diagram-builder";
+import { entradaDeRevision, type Propuesta } from "../layout/agente/revision";
 import { hostBridge } from "@/lib/host-bridge";
 import { seccionDeDocumentos, type DocumentoDeContexto } from "./builder-documentos";
 
@@ -1132,9 +1130,8 @@ async function disponer(
   if (graph && deps.revisarDisposicion) {
     const notation = (input.vista?.notation ?? "ddd") as NotationId;
     try {
-      const modelo = conTamanos(fromGraphData(graph, notation), notation);
       proposals = await deps.revisarDisposicion(
-        { informe: informeVisual(modelo), cajas: cajasMovibles(modelo), notation },
+        entradaDeRevision(graph, notation),
         { mode: input.mode, provider: input.provider, model: input.model }
       );
       paso({

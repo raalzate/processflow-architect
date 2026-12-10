@@ -38,13 +38,11 @@ export const ArrangeMenu: React.FC<{
   density: LayoutDensity;
   strategy: LayoutStrategy;
   busy?: boolean;
-  /** true si el diagrama tiene bandas (sin ellas, ordenar con IA no aplica). */
-  hasLanes?: boolean;
   onArrange: (opts: { density?: LayoutDensity; strategy?: LayoutStrategy }) => void;
   onSuggestWithAi: () => void;
   /** La estrategia que conviene a ESTE diagrama y por qué. */
   recommend?: () => { strategy: LayoutStrategy; motivo: string } | undefined;
-}> = ({ density, strategy, busy, hasLanes = true, onArrange, onSuggestWithAi, recommend }) => {
+}> = ({ density, strategy, busy, onArrange, onSuggestWithAi, recommend }) => {
   const [sugerida, setSugerida] = useState<{ strategy: LayoutStrategy; motivo: string }>();
   return (
   <DropdownMenu onOpenChange={(abierto) => abierto && setSugerida(recommend?.())}>
@@ -104,14 +102,13 @@ export const ArrangeMenu: React.FC<{
       })}
 
       <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={onSuggestWithAi} disabled={!hasLanes} className="gap-2">
+      {/* #837: ya no hace falta tener grupos: el agente mueve cajas, no sólo bandas. */}
+      <DropdownMenuItem onSelect={onSuggestWithAi} className="gap-2">
         <Sparkles className="h-4 w-4 shrink-0 text-primary" />
         <span className="flex flex-col">
           <span>Sugerir con IA</span>
           <span className="text-xs text-muted-foreground">
-            {hasLanes
-              ? "Ordena los grupos por su lectura natural."
-              : "Requiere grupos (contextos, pools, límites)."}
+            La IA revisa el lienzo; el agente prueba y sólo aplica lo que mejora.
           </span>
         </span>
       </DropdownMenuItem>

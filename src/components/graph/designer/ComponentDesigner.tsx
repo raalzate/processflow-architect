@@ -157,7 +157,9 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { focoEn, opacidadEnFoco } from "@/lib/canvas-focus";
 import { useAi } from "@/hooks/useAi";
-import { orderLanesTask } from "@/lib/ai/tasks";
+import { orderLanesTask, reviewLayoutTask } from "@/lib/ai/tasks";
+import { entradaDeRevision } from "@/lib/layout/agente/revision";
+import { applyViewEdit } from "@/lib/mcp/view-edit";
 import {
   anotarSugerencia,
   olvidarSugerencia,
@@ -2945,6 +2947,9 @@ const MetadataDialog: React.FC<{
 // Componente principal del diseñador
 // =============================================================================
 
+/** El resumen de un informe del agente: su primera línea, sin el ✅ del MCP. */
+const primeraLinea = (texto: string) => texto.split("\n")[0].replace(/^✅\s*/, "");
+
 export const ComponentDesigner: React.FC<{
   /** Si se pasa, el diseñador edita ESTE grafo (una vista) en vez del proyecto activo. */
   value?: GraphData;
@@ -5114,6 +5119,15 @@ export const ComponentDesigner: React.FC<{
         return;
       }
       const posiciones = arrangeGraphData(content, notationId, { ...next, laneOrder: opts.laneOrder });
+      // Ninguna opción de Organizar deja el lienzo peor de lo que estaba (#837):
+      // rehacer un diagrama real «en flujo» lo llevó de 13 cruces a 45 sin avisar.
+      if (posiciones.comparacion.empeora) {
+        toast({
+          title: "No lo apliqué: quedaría peor",
+          description: `${posiciones.comparacion.resumen}. Probá «Sugerir con IA»: el agente prueba y sólo aplica lo que mejora.`,
+        });
+        return;
+      }
       const nodosNuevos = new Map(nodesRef.current);
       for (const [id, n] of nodesRef.current) {
         const box = isContainerType(n.tipo_elemento)
@@ -5131,7 +5145,7 @@ export const ComponentDesigner: React.FC<{
       pushSnapshot(nodosNuevos, enlacesNuevos); // un solo paso de Deshacer
       setArrangement(next);
     },
-    [arrangement, meta, notationId, notacionesExtra, pushSnapshot, updateNodes]
+    [arrangement, meta, notationId, notacionesExtra, pushSnapshot, toast, updateNodes]
   );
 
   // La sugerida se pide al abrir el menú: el asesor lee el diagrama de ESE momento.
@@ -5148,31 +5162,58 @@ export const ComponentDesigner: React.FC<{
     if (!meta) return;
     const content = buildContent(nodesRef.current, linksRef.current, meta, notationId, notacionesExtra);
     const bandas = laneNames(content);
-    if (bandas.length < 2) {
-      toast({ title: "Nada que ordenar", description: "El diagrama no tiene grupos que reordenar." });
-      return;
-    }
     setArrangeBusy(true);
     try {
-      // La IA sólo devuelve NOMBRES en orden; la geometría la calcula el layout.
-      const orden = await runAi(orderLanesTask, {
-        bandas,
-        resumen: laneSummary(content),
-        notation: notationId,
-      });
-      if (!orden?.length) return;
-      applyArrangement({ laneOrder: orden });
-      const cambio = orden.some((n, i) => n !== bandas[i]);
-      toast({
-        title: cambio ? "Grupos reordenados" : "Sin cambios",
-        description: cambio
-          ? `Orden sugerido: ${orden.join(" → ")}. Deshacé si no convence.`
-          : "La IA considera que el orden actual ya es el natural.",
-      });
+      // #837: antes la IA devolvía un orden de grupos y el lienzo se rehacía
+      // entero sin medir; un diagrama real pasó de 13 cruces a 45. Ahora la IA
+      // PROPONE (orden de grupos y movimientos de cajas) y el agente de
+      // disposición —el mismo del chat del Constructor— prueba, mide y sólo
+      // aplica lo que mejora. Si la IA falla, el agente trabaja sin sus ideas.
+      const [orden, revisada] = await Promise.allSettled([
+        bandas.length >= 2
+          ? runAi(orderLanesTask, { bandas, resumen: laneSummary(content), notation: notationId })
+          : Promise.resolve(undefined),
+        runAi(reviewLayoutTask, entradaDeRevision(content, notationId as NotationId)),
+      ]);
+      const laneOrder = orden.status === "fulfilled" && orden.value?.length ? orden.value : undefined;
+      const proposals = revisada.status === "fulfilled" && revisada.value?.length ? revisada.value : undefined;
+      const edicion = { kind: "arrange" as const, depth: "design" as const, round: 1, laneOrder, proposals };
+      const puente = hostBridge();
+      if (capacidadesHost().mcpPlayground && puente?.mcpPlaygroundCall) {
+        // Por la misma puerta que el chat: el lienzo muestra cada decisión con
+        // el cursor del agente encima, y el resultado entra al historial.
+        const r = await puente.mcpPlaygroundCall("arrange_view", {
+          depth: edicion.depth,
+          round: edicion.round,
+          ...(laneOrder ? { laneOrder } : {}),
+          ...(proposals ? { proposals } : {}),
+        });
+        const ok = Boolean(r?.ok) && !r?.isError;
+        toast({
+          title: ok ? "El agente organizó el lienzo" : "No se pudo organizar",
+          description: primeraLinea((r?.blocks ?? []).join("\n")),
+        });
+        return;
+      }
+      // Sin el puente del escritorio (edición web): el mismo agente, de una vez.
+      const r = applyViewEdit(content, edicion, notationId);
+      if (!r.ok) {
+        toast({ title: "No se pudo organizar", description: r.error });
+        return;
+      }
+      if (r.graph !== content) {
+        const { nodes: n, links: l } = graphDataToCanvas(r.graph);
+        setNodes(n);
+        nodesRef.current = n;
+        setLinks(l);
+        linksRef.current = l;
+        pushSnapshot(n, l); // un solo paso de Deshacer
+      }
+      toast({ title: r.graph !== content ? "El agente organizó el lienzo" : "Sin cambios", description: primeraLinea(r.message) });
     } finally {
       setArrangeBusy(false);
     }
-  }, [applyArrangement, meta, notationId, notacionesExtra, runAi, toast]);
+  }, [meta, notationId, notacionesExtra, pushSnapshot, runAi, toast]);
 
   // Exporta el lienzo actual como SVG vectorial recortado al contenido, para
   // llevar el diagrama a una presentación o documento.
@@ -5653,7 +5694,6 @@ export const ComponentDesigner: React.FC<{
             density={arrangement.density}
             strategy={arrangement.strategy}
             busy={arrangeBusy}
-            hasLanes={Array.from(nodes.values()).some((n) => isContainerType(n.tipo_elemento))}
             onArrange={applyArrangement}
             onSuggestWithAi={suggestArrangementWithAi}
             recommend={recommendStrategy}
