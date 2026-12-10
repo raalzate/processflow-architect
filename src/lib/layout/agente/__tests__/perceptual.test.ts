@@ -107,4 +107,38 @@ describe("percibir (#835)", () => {
     const lejos = modelo([], [["a"], ["b"]], [["a", "b"]], { a: [0, 0], b: [1200, 0] });
     expect(percibir(lejos).largo).toBeGreaterThan(percibir(cerca).largo * 3);
   });
+
+  /**
+   * Lo que se vio en un C4 real tras «organizar mejor las líneas»: el agente
+   * intercambió un grupo alto con uno ancho y el alto quedó encima de otros
+   * cuatro, tapando sus títulos y quedándose con cajas ajenas. La medida decía
+   * «cruces 25→1».
+   */
+  it("cuenta los grupos encimados: en el lienzo los grupos no se anidan", () => {
+    const juntos = modelo(["A", "B"], [], [], { A: [0, 0, 400, 300], B: [300, 200, 400, 300] });
+    const aparte = modelo(["A", "B"], [], [], { A: [0, 0, 400, 300], B: [460, 0, 400, 300] });
+    expect(percibir(juntos).gruposEncimados).toBe(1);
+    expect(percibir(aparte).gruposEncimados).toBe(0);
+  });
+
+  it("cuenta la caja que el lienzo le daría a otro grupo (el que más la cubre)", () => {
+    // «x» es de A pero también cae entera dentro de B, más chico, que se le
+    // encimó: a igual cobertura el lienzo se la da al grupo más chico.
+    const m = modelo(["A", "B"], [["x", "A"]], [], {
+      A: [0, 0, 400, 300],
+      B: [200, 100, 300, 250],
+      x: [250, 150],
+    });
+    expect(percibir(m).robadas).toBe(1);
+    const bien = modelo(["A", "B"], [["x", "A"]], [], { A: [0, 0, 400, 300], B: [460, 0, 400, 300], x: [50, 100] });
+    expect(percibir(bien).robadas).toBe(0);
+  });
+
+  it("cuenta el título de un grupo tapado por algo que no es suyo", () => {
+    // «y» es suelta y se apoya sobre la franja del título de G.
+    const tapado = modelo(["G"], [["a", "G"], ["y"]], [], { G: [0, 0, 400, 300], a: [20, 100], y: [10, -20] });
+    const libre = modelo(["G"], [["a", "G"], ["y"]], [], { G: [0, 0, 400, 300], a: [20, 100], y: [10, -80] });
+    expect(percibir(tapado).titulosTapados).toBe(1);
+    expect(percibir(libre).titulosTapados).toBe(0);
+  });
 });
