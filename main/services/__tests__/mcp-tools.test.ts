@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { PRESUPUESTO_MS as PRESUPUESTO_DISENO_MS } from "../../../src/lib/layout/agente/disenador";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -2844,6 +2845,19 @@ describe("arrange_view con agente de disposición (031)", () => {
     const proposals = [{ mover: "Claude API", juntoA: "Motor" }];
     await t().call("arrange_view", { depth: "design", proposals });
     expect(pedidos[0]).toMatchObject({ kind: "arrange", depth: "design", proposals });
+  });
+
+  it("el agente de disposición tiene el tiempo que usa y un solo intento (reintentar lo correría dos veces)", async () => {
+    const opciones: any[] = [];
+    const tools = toolsFor({
+      readApp: async () => ({ ok: false, error: "no hace falta" }),
+      actOnApp: async (_req: any, o: any) => (opciones.push(o), { ok: true, message: "hecho" }),
+    });
+    await tools.call("arrange_view", { depth: "design", round: 2 });
+    expect(opciones[0]).toMatchObject({ intentos: 1 });
+    expect(opciones[0].timeoutMs).toBeGreaterThan(PRESUPUESTO_DISENO_MS * 2);
+    await tools.call("arrange_view", {});
+    expect(opciones[1]).toBeUndefined();
   });
 
   it("restore se parsea; un JSON roto se rechaza sin llegar a la app", async () => {

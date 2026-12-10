@@ -109,7 +109,7 @@ const MAX_PARADAS = 8;
  */
 const MOVIMIENTOS_POR_RONDA = 40;
 /** Tiempo total del diseño por ronda; se reparte entre las simulaciones. */
-const PRESUPUESTO_MS = 6000;
+export const PRESUPUESTO_MS = 6000;
 /** Una mejora menor que esto es ruido de la medida, no una decisión. */
 const EPSILON = 0.05;
 

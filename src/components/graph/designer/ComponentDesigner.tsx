@@ -4,6 +4,7 @@ import { exportAllowed } from "@/lib/export-gate";
 import { SEALED_PROJECT_ERROR } from "@/lib/mcp/app-read";
 import { applyRecordDelta } from "@/lib/collaboration/canvas-merge";
 import { PresenceLayer } from "@/components/collaboration/PresenceLayer";
+import { enPantalla } from "@/lib/layout/agente/gestos";
 
 import React, { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import {
@@ -4288,10 +4289,28 @@ export const ComponentDesigner: React.FC<{
   };
   const presencePoint = useRef<{ x: number; y: number } | null>(null);
   const presenceSent = useRef(0);
-  const presenceNodes = useMemo(() => new Map([...nodes].map(([id, node]) => {
+  // Lo que el agente lleva en la mano se pinta donde va, cuadro a cuadro: la
+  // caja real viaja con su cursor, como cuando una persona arrastra. Sólo se
+  // pinta; se guarda al soltar (gestos.ts). Las líneas de esas cajas pierden
+  // sus quiebres mientras viajan: el trazo viejo no sirve en el lugar nuevo.
+  const presenceViewId = isViewMode ? sourceId ?? "design" : "design";
+  const enMano = useMemo(
+    () => (collaboration?.peers ?? []).filter((p) => p.agent && p.viewId === presenceViewId).flatMap((p) => p.moving ?? []),
+    [collaboration?.peers, presenceViewId]
+  );
+  const nodosEnPantalla = useMemo(() => enPantalla(nodes, enMano), [nodes, enMano]);
+  const enlacesEnPantalla = useMemo(() => {
+    if (!enMano.length) return links;
+    const ids = new Set(enMano.map((m) => m.id));
+    const out = new Map(links);
+    for (const [id, l] of links)
+      if (ids.has(l.sourceId) || ids.has(l.targetId)) out.set(id, { ...l, midpoints: undefined, midpoint: undefined });
+    return out;
+  }, [links, enMano]);
+  const presenceNodes = useMemo(() => new Map([...nodosEnPantalla].map(([id, node]) => {
     const { w, h } = nodeBox(node, notationId);
     return [id, { x: node.x, y: node.y, width: w, height: h }] as const;
-  })), [nodes, notationId]);
+  })), [nodosEnPantalla, notationId]);
   const presenceSender = collaboration?.publishPresence;
   const presenceState = useRef({ selectedIds, draggingInfo, connectFrom, connectCursor, connectAnchor, viewId: isViewMode ? sourceId ?? "design" : "design" });
   presenceState.current = { selectedIds, draggingInfo, connectFrom, connectCursor, connectAnchor, viewId: isViewMode ? sourceId ?? "design" : "design" };
@@ -5417,12 +5436,12 @@ export const ComponentDesigner: React.FC<{
   const visto = useMemo(
     () =>
       applyGraphFilters(
-        Array.from(nodes.values()),
-        Array.from(links.values()),
+        Array.from(nodosEnPantalla.values()),
+        Array.from(enlacesEnPantalla.values()),
         filters,
         isContainerType
       ),
-    [nodes, links, filters]
+    [nodosEnPantalla, enlacesEnPantalla, filters]
   );
   const visibleIds = useMemo(() => new Set(visto.nodes.map((n) => n.id)), [visto.nodes]);
   // Lo visible, en un ref: las acciones (seleccionar todo) corren fuera del render.
@@ -6163,7 +6182,7 @@ export const ComponentDesigner: React.FC<{
                 <g key={link.id} opacity={opacidadEnFoco(link.id, foco)}>
                 <DesignerLinkComponent
                   link={link}
-                  nodes={nodes}
+                  nodes={nodosEnPantalla}
                   notation={notationId}
                   isSelected={isSelected(link.id)}
                   isRelated={isRelated(link.id)}
@@ -6317,7 +6336,7 @@ export const ComponentDesigner: React.FC<{
                 pointerEvents="none"
               />
             )}
-            {!capturing && collaboration ? <PresenceLayer peers={collaboration.peers} viewId={isViewMode ? sourceId ?? "design" : "design"} nodes={presenceNodes} links={links} zoom={zoom} /> : null}
+            {!capturing && collaboration ? <PresenceLayer peers={collaboration.peers} viewId={presenceViewId} nodes={presenceNodes} links={links} zoom={zoom} /> : null}
           </svg>
           </SkinContext.Provider>
           </div>

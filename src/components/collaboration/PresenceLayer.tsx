@@ -127,7 +127,11 @@ export function PresenceLayer({
                 data-presence-agent={peer.agent ? "" : undefined}
                 style={{
                   transform: `translate(${at.x}px, ${at.y}px) scale(${1 / zoom})`,
-                  transition: peer.agent ? "transform 450ms ease-out" : "transform 80ms linear",
+                  // Anclado a una caja, el agente salta de parada en parada y la
+                  // transición larga deja ver a dónde va. Cuando trabaja manda
+                  // cuadros seguidos con el puntero (gestos.ts): una transición
+                  // larga lo dejaría detrás de la caja que arrastra.
+                  transition: peer.agent && peer.anchorId ? "transform 450ms ease-out" : "transform 80ms linear",
                 }}
               >
                 <path
