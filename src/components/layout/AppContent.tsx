@@ -43,6 +43,7 @@ import {
 import { applyViewEdit } from "@/lib/mcp/view-edit";
 import { planPointAt, presenciaDeEdicion, type AgentTarget } from "@/lib/mcp/agent-presence";
 import { ordenarTrasEdicion, recorridoDeVistaNueva } from "@/lib/layout/agente/ordenar";
+import { aplicarGestos, centroDe, estadoEn, gestosEntre, planDeGestos, type PlanDeGestos, type Punto } from "@/lib/layout/agente/gestos";
 import { artifactBodyMarkdown } from "@/lib/artifacts/to-markdown";
 import { readStoredArtifacts } from "@/context/AgentContext";
 import { readStoredCustomViews } from "@/context/ViewsContext";
@@ -123,8 +124,16 @@ const MemoizedAppHeader = React.memo(() => {
 //    `get_app_state` lo sirva al agente: sin esa ingesta previa, el agente
 //    exporta a ciegas y duplica o pisa el trabajo del humano.
 const NO_SEALED: readonly string[] = [];
-/** Pausa entre dos decisiones del agente de disposición: lo justo para seguirlo con la vista (#833). */
-const PAUSA_ETAPA_MS = 1100;
+/** Pausa entre dos decisiones del agente: lo justo para leer qué decidió (#833). */
+const PAUSA_ETAPA_MS = 600;
+/** Un cuadro del trabajo del agente: ~25 por segundo, como late el cursor de una persona. */
+const CUADRO_MS = 40;
+/** Una edición suelta (crear, renombrar) no se demora: la mano va y lo hace. */
+const PRESUPUESTO_EDICION_MS = 1500;
+/** Pedidos que esperan a la mano; con más, se adelanta para no quedar atrás del agente. */
+const MAX_EN_COLA = 6;
+/** Entre llegar a la caja y tomarla: lo que tarda una mano en cerrar los dedos. */
+const PAUSA_EDICION_MS = 150;
 const McpImportBridge = () => {
   const collaboration = useCollaboration();
   const {
@@ -157,20 +166,137 @@ const McpImportBridge = () => {
    * edición que llegue a mitad de camino no parta de un estado intermedio.
    */
   const animacion = React.useRef<{
-    timers: ReturnType<typeof setTimeout>[];
+    parar: () => void;
     destinoId: string;
     final: GraphData;
     guardar: (destinoId: string, graph: GraphData) => void;
   } | null>(null);
-  /** Corta la animación en curso dejando su resultado final; devuelve qué quedó. */
+  /** Dónde dejó la mano el agente: el gesto siguiente sale de ahí, no de la nada. */
+  const ultimoCursor = React.useRef<Punto | null>(null);
+  /**
+   * Lo que el agente pidió mientras la mano trabajaba: se hace después, en
+   * orden, como haría una persona. La app ya respondió cada pedido (el main
+   * reintenta a los 2,5 s y un «crear» repetido duplicaría la caja).
+   */
+  const cola = React.useRef<Parameters<typeof reproducir>[0][]>([]);
+  /** Corta la animación en curso y lo encolado, dejando el resultado final; devuelve qué quedó. */
   const cortarAnimacion = React.useCallback(() => {
     const a = animacion.current;
     if (!a) return null;
-    a.timers.forEach(clearTimeout);
+    const ultimo = cola.current.at(-1);
     animacion.current = null;
-    a.guardar(a.destinoId, a.final);
-    return { destinoId: a.destinoId, final: a.final };
+    cola.current = [];
+    a.parar();
+    const final = ultimo?.final ?? a.final;
+    a.guardar(a.destinoId, final);
+    return { destinoId: a.destinoId, final };
   }, []);
+  /** El grafo como quedará cuando la mano termine lo pendiente (sin cortarla). */
+  const finalPendiente = () => {
+    const a = animacion.current;
+    return a ? { destinoId: a.destinoId, final: cola.current.at(-1)?.final ?? a.final } : null;
+  };
+  /**
+   * El agente trabaja como una persona (gestos.ts): por cada paso va con el
+   * cursor a la caja, la toma, la arrastra y la suelta; la caja real viaja con
+   * él cuadro a cuadro por el canal de presencia. Sólo se guarda al soltar.
+   */
+  const reproducir = React.useCallback(
+    (o: {
+      agente: string;
+      destinoId: string;
+      base: GraphData;
+      pasos: { graph: GraphData; parada?: AgentTarget }[];
+      final: GraphData;
+      cierre?: AgentTarget;
+      presupuesto?: number;
+      /** Respiro entre pasos: para leer una decisión del agente; una edición suelta no lo necesita. */
+      pausa?: number;
+      guardar: (destinoId: string, graph: GraphData) => void;
+      alTerminar?: () => void;
+    }): void => {
+      if (animacion.current) {
+        cola.current.push(o);
+        return;
+      }
+      let avisado = false;
+      const avisar = () => {
+        if (avisado) return;
+        avisado = true;
+        o.alTerminar?.();
+      };
+      const anunciar = (t: AgentTarget | null) => liveCollaboration.current?.announceAgent(o.agente, o.destinoId, t);
+      let i = 0;
+      let anterior = o.base;
+      let paso = o.pasos[0];
+      let plan: PlanDeGestos | null = null;
+      let t0 = 0;
+      let listos = 0;
+      let esperaHasta = 0;
+      const tick = () => {
+        const ahora = performance.now();
+        if (ahora < esperaHasta) return;
+        if (!plan) {
+          if (i >= o.pasos.length) {
+            clearInterval(reloj);
+            animacion.current = null;
+            o.guardar(o.destinoId, o.final);
+            const fin = o.cierre ?? o.pasos.at(-1)?.parada;
+            if (fin) anunciar({ ...fin, moving: [] });
+            avisar();
+            const siguiente = cola.current.shift();
+            if (siguiente) reproducir(siguiente);
+            return;
+          }
+          paso = o.pasos[i];
+          const gestos = gestosEntre(anterior, paso.graph, ultimoCursor.current ?? undefined);
+          const p = paso.parada;
+          // La mano va a la caja donde está AHORA (para tomarla o editarla); si
+          // todavía no existe, a donde aparecerá. Ir primero al destino y volver
+          // a buscarla era un zigzag que ninguna persona hace.
+          const dondeEsta = p?.anchorId ? centroDe(paso.graph, p.anchorId) ?? centroDe(anterior, p.anchorId) : undefined;
+          const meta = dondeEsta ?? p?.pointer ?? (p?.anchorId ? centroDe(o.final, p.anchorId) : undefined);
+          const desde = ultimoCursor.current ?? (gestos[0] ? { x: gestos[0].desde.x, y: gestos[0].desde.y } : meta) ?? { x: 0, y: 0 };
+          plan = planDeGestos(gestos, desde, gestos.length ? undefined : meta, o.presupuesto);
+          t0 = ahora;
+          listos = 0;
+        }
+        const ms = ahora - t0;
+        const e = estadoEn(plan, ms);
+        if (e.listos > listos) {
+          listos = e.listos;
+          o.guardar(o.destinoId, aplicarGestos(anterior, plan.lotes.slice(0, listos).flat()));
+        }
+        ultimoCursor.current = e.pointer;
+        anunciar({
+          pointer: e.pointer,
+          selectedIds: e.selectedIds,
+          moving: e.moving,
+          note: e.selectedIds.length ? e.nota : paso?.parada?.note ?? e.nota,
+        });
+        if (ms >= plan.duracion) {
+          if (paso.graph !== anterior) o.guardar(o.destinoId, paso.graph);
+          anterior = paso.graph;
+          i++;
+          plan = null;
+          esperaHasta = ahora + (i < o.pasos.length ? o.pausa ?? PAUSA_ETAPA_MS : 0);
+        }
+      };
+      const reloj = setInterval(tick, CUADRO_MS);
+      animacion.current = {
+        destinoId: o.destinoId,
+        final: o.final,
+        guardar: o.guardar,
+        parar: () => {
+          clearInterval(reloj);
+          avisar();
+        },
+      };
+      tick();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- se llama a sí misma para seguir con la cola
+    []
+  );
   /** El cursor del agente pasa por cada parada; un recorrido nuevo corta el anterior. */
   const anunciarRecorrido = React.useCallback((agente: string, vistaId: string, paradas: AgentTarget[]) => {
     recorridoCursor.current.forEach(clearTimeout);
@@ -460,7 +586,15 @@ const McpImportBridge = () => {
         // El grafo que se edita y su notación: la vista pedida, o la abierta.
         // Una edición nueva corta la animación de la anterior y parte de su
         // resultado final, no del cuadro intermedio que quedó en el estado (#833).
-        const cortada = cortarAnimacion();
+        // Si la mano está trabajando en la MISMA vista, lo nuevo parte de cómo
+        // quedará y se encola; otra vista, o una cola que se atrasa, la corta.
+        const pendiente = finalPendiente();
+        const vistaPedida = "view" in request ? (request as { view?: string }).view : undefined;
+        const destinoPedido = planViewEdit({ kind: "remove-element", name: "", view: vistaPedida }, views, activeView ?? undefined);
+        const cortada =
+          pendiente && destinoPedido.ok && destinoPedido.id === pendiente.destinoId && cola.current.length < MAX_EN_COLA
+            ? pendiente
+            : cortarAnimacion();
         const grafoDe = (pedido?: string) => {
           const destino = planViewEdit({ kind: "remove-element", name: "", view: pedido }, views, activeView ?? undefined);
           if (!destino.ok) return destino;
@@ -562,37 +696,59 @@ const McpImportBridge = () => {
           const abierta = destino.id === (activeView?.id ?? "design");
           const etapas = r.etapas;
           if (etapas?.length && r.paradas?.length === etapas.length && abierta) {
-            // El lienzo muestra el trabajo: cada decisión con el cursor encima (#833).
+            // El lienzo muestra el trabajo: cada decisión, con la mano del agente
+            // arrastrando cada caja a su lugar (#833, gestos.ts).
             anunciarRecorrido(agente, destino.id, []);
             const paradas = r.paradas;
-            animacion.current = {
+            reproducir({
+              agente,
               destinoId: destino.id,
+              base,
+              pasos: etapas.map((graph, i) => ({ graph, parada: paradas[i] })),
               final: orden.graph,
               guardar,
-              timers: etapas.map((g, i) =>
-                setTimeout(() => {
-                  guardar(destino.id, i === etapas.length - 1 ? orden.graph : g);
-                  liveCollaboration.current?.announceAgent(agente, destino.id, paradas[i]);
-                  if (i === etapas.length - 1) animacion.current = null;
-                }, i * PAUSA_ETAPA_MS)
-              ),
-            };
+            });
             electron.mcpAppActionReply?.(id, { ok: true, message: `${r.message} (vista "${destino.name}")` });
             return;
           }
-          guardar(destino.id, orden.graph);
           const idsBase = new Set([...(base.big_picture?.nodos ?? []), ...(base.agregados ?? []).flatMap((a) => a.nodos ?? [])].map((n) => n.id));
           for (const n of [...(orden.graph.big_picture?.nodos ?? []), ...(orden.graph.agregados ?? []).flatMap((a) => a.nodos ?? [])])
             if (!idsBase.has(n.id)) creadasPorAgente.current.add(n.id);
           // El humano ve QUIÉN lo hizo y DÓNDE, como con un colaborador (029); si
           // hubo reacomodo o se reemplazó la vista, el cursor recorre cada cambio.
           const aqui = presenciaDeEdicion(base, orden.graph, edicion);
+          const responder = () =>
+            electron.mcpAppActionReply?.(id, {
+              ok: true,
+              message: `${r.message} (vista "${destino.name}")`,
+            });
+          if (abierta) {
+            // Como una persona: primero la mano va a donde está (o estará) lo que
+            // edita, y recién ahí el cambio aparece; si hizo lugar corriendo a
+            // las vecinas, las arrastra. Lo que el agente pida mientras tanto
+            // espera su turno en la cola.
+            anunciarRecorrido(agente, destino.id, []);
+            reproducir({
+              agente,
+              destinoId: destino.id,
+              base,
+              pasos: [
+                { graph: base, parada: aqui },
+                { graph: orden.graph, parada: aqui },
+              ],
+              final: orden.graph,
+              cierre: aqui,
+              presupuesto: PRESUPUESTO_EDICION_MS,
+              pausa: PAUSA_EDICION_MS,
+              guardar,
+            });
+            responder();
+            return;
+          }
+          guardar(destino.id, orden.graph);
           const resto = orden.paradas.filter((p) => !aqui.anchorId || p.anchorId !== aqui.anchorId);
           anunciarRecorrido(agente, destino.id, aqui.pointer || !resto.length ? [aqui, ...resto] : resto);
-          electron.mcpAppActionReply?.(id, {
-            ok: true,
-            message: `${r.message} (vista "${destino.name}")`,
-          });
+          responder();
           return;
         }
 

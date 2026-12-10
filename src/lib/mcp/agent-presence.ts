@@ -30,6 +30,11 @@ export interface AgentTarget {
   /** Caja a la que se ancla el cursor: sigue al elemento aunque se mueva. */
   anchorId?: string;
   note?: string;
+  /**
+   * Cajas que el agente lleva en la mano, donde están ahora: el lienzo las pinta
+   * ahí mientras las arrastra, como al colaborador humano que arrastra.
+   */
+  moving?: { id: string; x: number; y: number; width: number; height: number }[];
 }
 
 const limpiar = (s: string, max: number) =>

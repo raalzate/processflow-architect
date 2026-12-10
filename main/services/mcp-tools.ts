@@ -13,6 +13,7 @@
  * export inyecta el diagrama DIRECTO al lienzo además de escribir el .json.
  */
 
+import { PRESUPUESTO_MS as PRESUPUESTO_DISENO_MS } from "../../src/lib/layout/agente/disenador";
 import { z } from "zod";
 import { parseHistoryAction } from "../../src/lib/collaboration/history-validation";
 import { promises as fs } from "node:fs";
@@ -3598,8 +3599,10 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
   // es la vista ABIERTA.
   if (opts.actOnApp) {
     const vista = { view: z.string().optional().describe("Nombre de la vista; sin esto, la vista ABIERTA en la app.") };
-    const editar = async (request: AppActionRequest) => {
-      const r = await opts.actOnApp!(request);
+    /** Lo que suma la app al presupuesto del agente: medir, preparar las etapas y responder. */
+    const ESPERA_EXTRA_DISENO_MS = 10_000;
+    const editar = async (request: AppActionRequest, opciones?: { intentos?: number; timeoutMs?: number }) => {
+      const r = opciones ? await opts.actOnApp!(request, opciones) : await opts.actOnApp!(request);
       return r.ok ? text(`✅ ${r.message}`) : fail(r.error);
     };
 
@@ -3742,7 +3745,14 @@ export function registerProcessflowTools(server: McpServer, opts: McpToolsOption
             return fail(`restore no es JSON válido: ${String(e?.message ?? e)}`);
           }
         }
-        return editar({ kind: "arrange", view, depth, round, laneOrder, proposals, routing, restore: previo });
+        // El agente de disposición corre en la app hasta su presupuesto por
+        // ronda: con la espera de una acción común (2,5 s) el main lo daba por
+        // perdido y lo pedía de nuevo, y la app diseñaba dos y tres veces.
+        const diseno = depth === "design" && !routing && previo === undefined;
+        return editar(
+          { kind: "arrange", view, depth, round, laneOrder, proposals, routing, restore: previo },
+          diseno ? { intentos: 1, timeoutMs: PRESUPUESTO_DISENO_MS * (round ?? 1) + ESPERA_EXTRA_DISENO_MS } : undefined
+        );
       }
     );
 

@@ -509,6 +509,8 @@ export function applyViewEdit(
 
   const model = fromGraphData(actual, notaciones[0]);
   let nuevo: DiagramModel;
+  /** La caja que se mudó de grupo: pierde su lugar viejo (ver update-element). */
+  let mudada: string | undefined;
   let message: string;
 
   try {
@@ -565,6 +567,11 @@ export function applyViewEdit(
           };
         }
         if (edit.container !== undefined && !isNotationContainer(r.node.tipo_elemento)) {
+          // Mudarse de grupo es también mudarse de LUGAR: el lienzo decide la
+          // pertenencia por geometría, así que una caja que se queda donde
+          // estaba vuelve a su grupo viejo. Sin posición, el acomodo del agente
+          // le busca hueco dentro del grupo nuevo y la mano la lleva ahí.
+          if ((r.node.container ?? "") !== edit.container) mudada = r.node.id;
           nuevo = {
             ...nuevo,
             nodes: nuevo.nodes.map((n) => (n.id === r.node.id ? { ...n, container: edit.container } : n)),
@@ -655,13 +662,30 @@ export function applyViewEdit(
     return { ok: false, error: String(e?.message ?? e) };
   }
 
-  const graph = fundir(actual, toGraphData(nuevo));
+  // `fundir` repone la geometría por id: la caja mudada de grupo la pierde
+  // DESPUÉS, o volvería a su lugar viejo, afuera del grupo nuevo.
+  const graph = sinLugar(fundir(actual, toGraphData(nuevo)), mudada);
   // `fundir` repone el viewRef previo (#344: que una edición no borre el
   // drill-down). Desenlazar es justo pedir borrarlo, así que va después.
   if (edit.kind === "update-element" && edit.subviewId === null) {
     return { ok: true, graph: sinViewRef(graph, nuevo.nodes.find((n) => plano(n.nombre) === plano(edit.newName ?? edit.name))?.id), message };
   }
   return { ok: true, graph, message };
+}
+
+/** El grafo con un elemento sin posición: el acomodo del agente le busca hueco. */
+function sinLugar(g: GraphData, id: string | undefined): GraphData {
+  if (!id) return g;
+  const nodo = (n: any) => {
+    if (n.id !== id) return n;
+    const { x: _x, y: _y, ...resto } = n;
+    return resto;
+  };
+  return {
+    ...g,
+    big_picture: g.big_picture ? { ...g.big_picture, nodos: (g.big_picture.nodos ?? []).map(nodo) } : g.big_picture,
+    agregados: (g.agregados ?? []).map((a) => ({ ...a, nodos: (a.nodos ?? []).map(nodo) })),
+  };
 }
 
 /** El grafo sin el enlace a subvista de un elemento. */

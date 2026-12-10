@@ -30,6 +30,25 @@ describe("ordenarTrasEdicion", () => {
     expect(o.paradas.some((p) => p.anchorId === nueva.id)).toBe(true);
   });
 
+  it("mudar una caja a otro grupo la lleva ADENTRO de ese grupo, sin encimarla", () => {
+    // Sin esto la caja quedaba donde estaba, afuera del grupo nuevo, y el lienzo
+    // —que decide la pertenencia por geometría— la devolvía a su grupo viejo.
+    const base = lienzo();
+    const [origen, destino] = base.agregados!;
+    const caja = origen.nodos![0];
+    const r = applyViewEdit(base, { kind: "update-element", name: caja.nombre, container: destino.nombre_agregado }, notation);
+    if (!r.ok) throw new Error(r.error);
+    const o = ordenarTrasEdicion(base, r.graph, notation);
+    const g = o.graph.agregados!.find((a) => a.nombre_agregado === destino.nombre_agregado)!;
+    const movida = nodos(o.graph).find((n) => n.id === caja.id)!;
+    expect(g.nodos!.some((n) => n.id === caja.id)).toBe(true);
+    expect(movida.x!).toBeGreaterThanOrEqual(g.x!);
+    expect(movida.y!).toBeGreaterThanOrEqual(g.y!);
+    expect(movida.x! + (movida.width ?? 0)).toBeLessThanOrEqual(g.x! + g.width!);
+    expect(movida.y! + (movida.height ?? 0)).toBeLessThanOrEqual(g.y! + g.height!);
+    expect(medir(fromGraphData(o.graph, notation)).encimadas).toBe(0);
+  });
+
   it("no toca un lienzo cuando la edición no cambia geometría", () => {
     const base = lienzo();
     const primera = nodos(base)[0];
