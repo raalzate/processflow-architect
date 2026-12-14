@@ -227,6 +227,12 @@ export const EDGE_LABEL_MAX_CHARS = 34;
 export const EDGE_LABEL_CHAR_PX = 5.4;
 /** Cuánto más ancho es un carácter en la monoespaciada de «Plano» (spec 026). */
 const PLANO_CHAR_FACTOR = 1.25;
+/**
+ * Halo del color del lienzo detrás de la guarda de un fragmento: el marco es
+ * transparente y las líneas de vida lo cruzan, así que sin halo la condición
+ * quedaba tachada por los ejes punteados.
+ */
+const HALO_GUARDA = "stroke-canvas [stroke-width:4px] [stroke-linejoin:round]";
 
 export function truncateEdgeLabel(label: string): string {
   const limpio = label.trim();
@@ -1656,7 +1662,8 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
                 y={14}
                 dominantBaseline="central"
                 fill="currentColor"
-                className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text)}
+                className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text, HALO_GUARDA)}
+                style={{ paintOrder: "stroke" }}
               >
                 {guardaVisible(node.nombre, width - GUARDA_X - 8)}
               </text>
@@ -1684,7 +1691,8 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
                     x={8}
                     y={y + 12}
                     fill="currentColor"
-                    className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text)}
+                    className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text, HALO_GUARDA)}
+                    style={{ paintOrder: "stroke" }}
                   >
                     {guardaVisible(parte.guarda, width - 16) || "[…]"}
                   </text>
@@ -1764,6 +1772,10 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
               {node.nombre}
             </text>
           </>
+        ) : fragmento ? (
+          // El nombre del fragmento ES su guarda y ya se pinta junto a la
+          // pestaña: repetirlo como título grande lo montaba sobre el «alt».
+          null
         ) : blob ? (
           // El nombre va DENTRO del borde de abajo: en una elipse las esquinas
           // no existen, y ahí el óvalo ya no tapa a ningún hijo.
