@@ -68,6 +68,15 @@ describe("pasosDelRecorrido — secuencia", () => {
     expect(p1.notas).toContain("bupa-onlineservice-mr-orchestrator: Orquesta el alta");
   });
 
+  it("no anota la descripción que sólo repite el nombre de la caja", () => {
+    // Un contenedor sin descripción hereda su nombre en `entidad_raiz` al
+    // exportarse: la nota salía «Base de clientes: Base de clientes».
+    const eco = nodos.map((n) => (n.id === "db" ? { ...n, descripcion: " Base de clientes " } : n));
+    expect(pasosDelRecorrido(eco, enlaces)[1].notas).toEqual([]);
+    const caja = [{ id: "a", nombre: "1. Validar", descripcion: "Validar" }];
+    expect(pasosDelRecorrido(caja, [])[0].notas).toEqual([]);
+  });
+
   it("trae lo que dicen las specs de los dos extremos sobre ESE mensaje", () => {
     const salida = { ...nuevoPaso("salida"), ref: "orq", hace: "envía el token" };
     const entrada = {
