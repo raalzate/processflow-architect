@@ -124,7 +124,9 @@ import {
   estiloTextoSvg,
   xSegunAlineacion,
 } from "@/lib/element-style";
-import { edgeLabelBox, splitEdgeLabel } from "@/lib/edge-label";
+import { edgeLabelBox } from "@/lib/edge-label";
+import { partesDeEtiqueta } from "@/lib/recorrido-pasos";
+import { numeroDe, sinNumero } from "@/lib/mcp/numeracion";
 import { edgeIsDashed, relationStyle, type EdgeMarker } from "@/lib/edge-relations";
 import {
   clampPanelWidth,
@@ -248,6 +250,30 @@ const PLANO_CHAR_FACTOR = 1.25;
  * quedaba tachada por los ejes punteados.
  */
 const HALO_GUARDA = "stroke-canvas [stroke-width:4px] [stroke-linejoin:round]";
+
+/** Radio del círculo de un número de paso: crece con los dígitos (`2.10`). */
+function pasoBadgeRadio(numero: string): number {
+  return Math.max(9, 3 + numero.length * 3.4);
+}
+
+/** Número de paso en un círculo (#846), para mensajes y cajas numeradas. */
+function PasoBadge({ numero, cx, cy }: { numero: string; cx: number; cy: number }) {
+  return (
+    <g className="pointer-events-none select-none">
+      <circle cx={cx} cy={cy} r={pasoBadgeRadio(numero)} className="fill-primary stroke-canvas" strokeWidth={2} />
+      <text
+        x={cx}
+        y={cy}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill="currentColor"
+        className="text-primary-foreground text-2xs font-bold tabular-nums"
+      >
+        {numero}
+      </text>
+    </g>
+  );
+}
 
 export function truncateEdgeLabel(label: string): string {
   const limpio = label.trim();
@@ -1468,7 +1494,7 @@ const EditorEnLienzo: React.FC<{
 };
 
 export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
-  node,
+  node: nodoCompleto,
   notation,
   isSelected,
   isRelated = false,
@@ -1488,6 +1514,12 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
   onHover,
   onHoverEnd,
 }) => {
+  // Paso numerado (`2. Aprobar`): el número va en un círculo en la esquina y
+  // el nombre se dibuja sin él (#846). Sólo cambia lo que se VE: el editor en
+  // el lienzo y el color siguen leyendo el nombre completo, o editar el nombre
+  // borraría el número y el color de la caja cambiaría al numerarla.
+  const numeroPaso = numeroDe(nodoCompleto.nombre);
+  const node = numeroPaso ? { ...nodoCompleto, nombre: sinNumero(nodoCompleto.nombre) } : nodoCompleto;
   // El doble clic sobre el TEXTO del nombre o de la descripción lo edita en el
   // lienzo (#643); en cualquier otra parte de la caja abre la ficha, como
   // siempre. El texto no recibe eventos (`pointer-events-none`: la caja entera
@@ -1530,12 +1562,12 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
         campo={editandoTexto}
         w={editandoTexto === "nombre" ? w : Math.max(w, 240)}
         h={editandoTexto === "nombre" ? hNombre : Math.max(hNombre, 120)}
-        valor={(editandoTexto === "nombre" ? node.nombre : node.descripcion) ?? ""}
+        valor={(editandoTexto === "nombre" ? nodoCompleto.nombre : node.descripcion) ?? ""}
         onTerminar={(v) => onEditarTexto(editandoTexto, v)}
       />
     ) : null;
 
-  const color = useNodeColor(node.tipo_elemento, node.nombre, notation, node.categoria);
+  const color = useNodeColor(node.tipo_elemento, nodoCompleto.nombre, notation, node.categoria);
   // En editorial no hay sombra (bordes, no sombras) y el contorno propio del
   // tipo (`meta.stroke`) cede ante el del tratamiento.
   const editorial = color.editorial;
@@ -1859,6 +1891,7 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
           </text>
           </>
         )}
+        {numeroPaso && <PasoBadge numero={numeroPaso} cx={0} cy={0} />}
         <ChangeStateBadge estado={node.estado_comparativo} x={width - 2} />
         {editorEnLienzo(width, 34)}
         {onResizeMouseDown && (
@@ -2311,6 +2344,7 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
         />
       )}
       {editorEnLienzo(nodeW, nodeH)}
+      {numeroPaso && <PasoBadge numero={numeroPaso} cx={compact ? nodeW / 2 - nodeH / 2 : 0} cy={0} />}
       <ChangeStateBadge
         estado={node.estado_comparativo}
         // Esquina superior derecha de la FORMA dibujada (no de la caja lógica).
@@ -2403,7 +2437,11 @@ export const DesignerLinkComponent: React.FC<LinkComponentProps> = ({
   // `consume [HTTPS/JSON]` se parte en dos renglones: la acción y, debajo y más
   // tenue, la tecnología — como en C4, donde esa segunda línea es la mitad del
   // valor de la relación y en un solo renglón se pierde.
-  const { texto, nota } = splitEdgeLabel(link.descripcion);
+  // El número del paso (`1. redirige…`) sale de la etiqueta y va en un círculo
+  // al lado (#846): dentro del texto competía con la acción y se leía como
+  // parte de ella. Un mensaje de secuencia sin prefijo muestra su `orden`.
+  const { numero, texto, nota } = partesDeEtiqueta(link.descripcion);
+  const numeroPaso = numero ?? (link.orden !== undefined ? String(link.orden) : undefined);
   const labelText = truncateEdgeLabel(texto);
   const notaText = nota ? truncateEdgeLabel(nota) : "";
   const { width: labelWidth, height: labelHeight } = edgeLabelBox(
@@ -2588,6 +2626,13 @@ export const DesignerLinkComponent: React.FC<LinkComponentProps> = ({
               </text>
             )}
           </>
+        )}
+        {numeroPaso && (
+          <PasoBadge
+            numero={numeroPaso}
+            cx={sinEtiqueta ? labelX : labelX - labelWidth / 2 - pasoBadgeRadio(numeroPaso) - 3}
+            cy={labelY}
+          />
         )}
       </g>
     </g>
