@@ -200,6 +200,21 @@ import {
   AGGREGATE_DEFAULT_HEIGHT,
 } from "./link-geom";
 import { TABLE_BOX, tableBoxLayout } from "@/lib/mer/table-box";
+import { anchoPorCaracter, partirEnLineas } from "@/lib/text-fit";
+
+/**
+ * Las líneas de un nombre ya partido (`partirEnLineas`), centradas en vertical
+ * sobre `y`. Un `<text>` de SVG no parte solo: sin esto un nombre largo salía
+ * por los costados de su caja (#845). `x` se repite en cada `<tspan>` porque
+ * cada línea vuelve al mismo margen.
+ */
+function lineasSvg(lineas: string[], x: number, altoLinea: number) {
+  return lineas.map((l, i) => (
+    <tspan key={i} x={x} dy={i === 0 ? -((lineas.length - 1) * altoLinea) / 2 : altoLinea}>
+      {l}
+    </tspan>
+  ));
+}
 
 // La geometría vive en `link-geom.ts` (puro y con pruebas); se reexporta para no
 // cambiar los imports de quien ya la tomaba de este archivo.
@@ -1598,6 +1613,11 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
     const HEAD = LIFELINE_HEAD;
     /** Silueta del contenedor: elipse en los blobs, rectángulo en el resto. */
     const BAND = 28; // ancho de la banda del nombre, en coords del lienzo
+    // El nombre se parte al ancho que le toca (#845). El tamaño es el que pide
+    // el usuario o, sin él, el de la clase que lo dibuja.
+    const tamanoNombre = (base: number) => node.estilo?.tamano ?? base;
+    const nombreEn = (ancho: number, base: number, maxLineas: number) =>
+      partirEnLineas(node.nombre ?? "", ancho, anchoPorCaracter(tamanoNombre(base)), maxLineas);
     return (
       <g
         transform={`translate(${node.x},${node.y})`}
@@ -1635,7 +1655,11 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
           // Colores personalizados del contenedor: fondo siempre; borde sólo sin selección.
           style={{
             ...estiloForma,
-            ...(lifeline && !isSelected && !connecting ? { opacity: 0.25 } : {}),
+            // Sin seleccionar, invisible del todo (#845): a 0,25 los bordes
+            // laterales se leían como dos líneas de vida más junto al eje.
+            // Con opacidad 0 sigue recibiendo el puntero, que es lo que la
+            // hace zona de soltar.
+            ...(lifeline && !isSelected && !connecting ? { opacity: 0 } : {}),
           }}
         />
         {fragmento && (
@@ -1740,7 +1764,12 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
               )}
               style={estiloTxtSvg}
             >
-              {node.nombre}
+              {/* Dos líneas caben en la cabecera; lo que sobra, con «…». */}
+              {lineasSvg(
+                nombreEn(width - 16, 14, Math.max(1, Math.floor((HEAD - 6) / (tamanoNombre(14) * 1.15)))),
+                xSegunAlineacion(node.estilo, width),
+                tamanoNombre(14) * 1.15
+              )}
             </text>
           </>
         ) : swimlane ? (
@@ -1769,7 +1798,8 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
               )}
               style={estiloTxtSvg}
             >
-              {node.nombre}
+              {/* Rotado, su ancho es el ALTO del carril; la banda da una línea. */}
+              {nombreEn(height - 16, 14, 1)[0]}
             </text>
           </>
         ) : fragmento ? (
@@ -1791,7 +1821,8 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
             )}
             style={estiloTxtSvg}
           >
-            {node.nombre}
+            {/* Cerca del borde de abajo la elipse se estrecha: ~60 % del ancho. */}
+            {nombreEn(width * 0.6, 16, 1)[0]}
           </text>
         ) : (
           <>
@@ -1822,7 +1853,9 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
             )}
             style={estiloTxtSvg}
           >
-            {node.nombre}
+            {/* Una línea: debajo empiezan los hijos. Se descuenta el margen
+                izquierdo (con o sin logo) y la insignia de la esquina. */}
+            {nombreEn(width - (node.icono ? 36 : 12) - 20, 18, 1)[0]}
           </text>
           </>
         )}
