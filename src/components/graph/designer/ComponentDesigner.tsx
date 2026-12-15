@@ -28,6 +28,7 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize,
+  ListOrdered,
   Layers,
   ExternalLink,
   ArrowLeft,
@@ -61,6 +62,8 @@ import {
   Plug,
   Newspaper,
 } from "lucide-react";
+import { pasosDelRecorrido } from "@/lib/recorrido-pasos";
+import { RecorridoPasos } from "./RecorridoPasos";
 import {
   PLANO_CATEGORIES,
   PLANO_CATEGORY_IDS,
@@ -3385,6 +3388,44 @@ export const ComponentDesigner: React.FC<{
     [navigateTo, notationId, toast]
   );
 
+  // Recorrido paso a paso (#846): los pasos salen de la numeración y de las
+  // specs de la vista; acá sólo vive el índice. Cada paso se SELECCIONA (la
+  // arista resalta sus dos puntas por #256) y se centra en pantalla.
+  const pasosRecorrido = useMemo(
+    () => pasosDelRecorrido([...nodes.values()], [...links.values()]),
+    [nodes, links]
+  );
+  const [pasoActual, setPasoActual] = useState<number | null>(null);
+  const irAPaso = useCallback(
+    (i: number) => {
+      const paso = pasosRecorrido[i];
+      if (!paso) return;
+      setPasoActual(i);
+      setSelectedIds(new Set([paso.id]));
+      const centro = (id: string) => {
+        const n = nodesRef.current.get(id);
+        if (!n) return null;
+        const { w, h } = nodeBox(n, notationId);
+        return { x: n.x + w / 2, y: n.y + h / 2 };
+      };
+      const l = links.get(paso.id);
+      const ends = l ? linkEndpoints(l, nodesRef.current, notationId) : null;
+      const c = ends
+        ? { x: (ends.start.x + ends.end.x) / 2, y: (ends.start.y + ends.end.y) / 2 }
+        : centro(paso.id);
+      if (c) navigateTo(c.x, c.y);
+    },
+    [pasosRecorrido, links, navigateTo, notationId]
+  );
+  const cerrarRecorrido = useCallback(() => {
+    setPasoActual(null);
+    setSelectedIds(new Set());
+  }, []);
+  // Si la vista cambia y el paso ya no existe, el recorrido se cierra solo.
+  useEffect(() => {
+    if (pasoActual !== null && pasoActual >= pasosRecorrido.length) setPasoActual(null);
+  }, [pasoActual, pasosRecorrido.length]);
+
   // Ajusta el zoom y el scroll para encuadrar TODO el contenido con un margen.
   // Sin nodos, vuelve al 100%. Es la acción del botón "Ajustar a contenido".
   const fitToContent = useCallback((opts: { maxZoom?: number } = {}) => {
@@ -6445,7 +6486,28 @@ export const ComponentDesigner: React.FC<{
             >
               <Maximize className="h-4 w-4" />
             </button>
+            {pasosRecorrido.length > 0 && (
+              <button
+                onClick={() => (pasoActual === null ? irAPaso(0) : cerrarRecorrido())}
+                title={pasoActual === null ? "Recorrer el flujo paso a paso" : "Cerrar el recorrido"}
+                className={cn(
+                  "rounded-md p-1.5 hover:bg-muted",
+                  pasoActual === null ? "text-muted-foreground" : "bg-muted text-primary"
+                )}
+              >
+                <ListOrdered className="h-4 w-4" />
+              </button>
+            )}
           </div>
+
+          {pasoActual !== null && !capturing && (
+            <RecorridoPasos
+              pasos={pasosRecorrido}
+              indice={pasoActual}
+              onIr={irAPaso}
+              onCerrar={cerrarRecorrido}
+            />
+          )}
 
           {/* Panorámica y leyenda del lienzo (independientes del scroll interno).
               Se ocultan durante la captura a PNG para no salir en la imagen. */}
