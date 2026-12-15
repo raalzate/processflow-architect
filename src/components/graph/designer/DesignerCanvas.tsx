@@ -124,7 +124,9 @@ import {
   estiloTextoSvg,
   xSegunAlineacion,
 } from "@/lib/element-style";
-import { edgeLabelBox, splitEdgeLabel } from "@/lib/edge-label";
+import { edgeLabelBox } from "@/lib/edge-label";
+import { partesDeEtiqueta } from "@/lib/recorrido-pasos";
+import { numeroDe, sinNumero } from "@/lib/mcp/numeracion";
 import { edgeIsDashed, relationStyle, type EdgeMarker } from "@/lib/edge-relations";
 import {
   clampPanelWidth,
@@ -200,6 +202,21 @@ import {
   AGGREGATE_DEFAULT_HEIGHT,
 } from "./link-geom";
 import { TABLE_BOX, tableBoxLayout } from "@/lib/mer/table-box";
+import { anchoPorCaracter, partirEnLineas } from "@/lib/text-fit";
+
+/**
+ * Las líneas de un nombre ya partido (`partirEnLineas`), centradas en vertical
+ * sobre `y`. Un `<text>` de SVG no parte solo: sin esto un nombre largo salía
+ * por los costados de su caja (#845). `x` se repite en cada `<tspan>` porque
+ * cada línea vuelve al mismo margen.
+ */
+function lineasSvg(lineas: string[], x: number, altoLinea: number) {
+  return lineas.map((l, i) => (
+    <tspan key={i} x={x} dy={i === 0 ? -((lineas.length - 1) * altoLinea) / 2 : altoLinea}>
+      {l}
+    </tspan>
+  ));
+}
 
 // La geometría vive en `link-geom.ts` (puro y con pruebas); se reexporta para no
 // cambiar los imports de quien ya la tomaba de este archivo.
@@ -227,6 +244,36 @@ export const EDGE_LABEL_MAX_CHARS = 34;
 export const EDGE_LABEL_CHAR_PX = 5.4;
 /** Cuánto más ancho es un carácter en la monoespaciada de «Plano» (spec 026). */
 const PLANO_CHAR_FACTOR = 1.25;
+/**
+ * Halo del color del lienzo detrás de la guarda de un fragmento: el marco es
+ * transparente y las líneas de vida lo cruzan, así que sin halo la condición
+ * quedaba tachada por los ejes punteados.
+ */
+const HALO_GUARDA = "stroke-canvas [stroke-width:4px] [stroke-linejoin:round]";
+
+/** Radio del círculo de un número de paso: crece con los dígitos (`2.10`). */
+function pasoBadgeRadio(numero: string): number {
+  return Math.max(9, 3 + numero.length * 3.4);
+}
+
+/** Número de paso en un círculo (#846), para mensajes y cajas numeradas. */
+function PasoBadge({ numero, cx, cy }: { numero: string; cx: number; cy: number }) {
+  return (
+    <g className="pointer-events-none select-none">
+      <circle cx={cx} cy={cy} r={pasoBadgeRadio(numero)} className="fill-primary stroke-canvas" strokeWidth={2} />
+      <text
+        x={cx}
+        y={cy}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill="currentColor"
+        className="text-primary-foreground text-2xs font-bold tabular-nums"
+      >
+        {numero}
+      </text>
+    </g>
+  );
+}
 
 export function truncateEdgeLabel(label: string): string {
   const limpio = label.trim();
@@ -1447,7 +1494,7 @@ const EditorEnLienzo: React.FC<{
 };
 
 export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
-  node,
+  node: nodoCompleto,
   notation,
   isSelected,
   isRelated = false,
@@ -1467,6 +1514,12 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
   onHover,
   onHoverEnd,
 }) => {
+  // Paso numerado (`2. Aprobar`): el número va en un círculo en la esquina y
+  // el nombre se dibuja sin él (#846). Sólo cambia lo que se VE: el editor en
+  // el lienzo y el color siguen leyendo el nombre completo, o editar el nombre
+  // borraría el número y el color de la caja cambiaría al numerarla.
+  const numeroPaso = numeroDe(nodoCompleto.nombre);
+  const node = numeroPaso ? { ...nodoCompleto, nombre: sinNumero(nodoCompleto.nombre) } : nodoCompleto;
   // El doble clic sobre el TEXTO del nombre o de la descripción lo edita en el
   // lienzo (#643); en cualquier otra parte de la caja abre la ficha, como
   // siempre. El texto no recibe eventos (`pointer-events-none`: la caja entera
@@ -1509,12 +1562,12 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
         campo={editandoTexto}
         w={editandoTexto === "nombre" ? w : Math.max(w, 240)}
         h={editandoTexto === "nombre" ? hNombre : Math.max(hNombre, 120)}
-        valor={(editandoTexto === "nombre" ? node.nombre : node.descripcion) ?? ""}
+        valor={(editandoTexto === "nombre" ? nodoCompleto.nombre : node.descripcion) ?? ""}
         onTerminar={(v) => onEditarTexto(editandoTexto, v)}
       />
     ) : null;
 
-  const color = useNodeColor(node.tipo_elemento, node.nombre, notation, node.categoria);
+  const color = useNodeColor(node.tipo_elemento, nodoCompleto.nombre, notation, node.categoria);
   // En editorial no hay sombra (bordes, no sombras) y el contorno propio del
   // tipo (`meta.stroke`) cede ante el del tratamiento.
   const editorial = color.editorial;
@@ -1592,6 +1645,11 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
     const HEAD = LIFELINE_HEAD;
     /** Silueta del contenedor: elipse en los blobs, rectángulo en el resto. */
     const BAND = 28; // ancho de la banda del nombre, en coords del lienzo
+    // El nombre se parte al ancho que le toca (#845). El tamaño es el que pide
+    // el usuario o, sin él, el de la clase que lo dibuja.
+    const tamanoNombre = (base: number) => node.estilo?.tamano ?? base;
+    const nombreEn = (ancho: number, base: number, maxLineas: number) =>
+      partirEnLineas(node.nombre ?? "", ancho, anchoPorCaracter(tamanoNombre(base)), maxLineas);
     return (
       <g
         transform={`translate(${node.x},${node.y})`}
@@ -1629,7 +1687,11 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
           // Colores personalizados del contenedor: fondo siempre; borde sólo sin selección.
           style={{
             ...estiloForma,
-            ...(lifeline && !isSelected && !connecting ? { opacity: 0.25 } : {}),
+            // Sin seleccionar, invisible del todo (#845): a 0,25 los bordes
+            // laterales se leían como dos líneas de vida más junto al eje.
+            // Con opacidad 0 sigue recibiendo el puntero, que es lo que la
+            // hace zona de soltar.
+            ...(lifeline && !isSelected && !connecting ? { opacity: 0 } : {}),
           }}
         />
         {fragmento && (
@@ -1656,7 +1718,8 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
                 y={14}
                 dominantBaseline="central"
                 fill="currentColor"
-                className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text)}
+                className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text, HALO_GUARDA)}
+                style={{ paintOrder: "stroke" }}
               >
                 {guardaVisible(node.nombre, width - GUARDA_X - 8)}
               </text>
@@ -1684,7 +1747,8 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
                     x={8}
                     y={y + 12}
                     fill="currentColor"
-                    className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text)}
+                    className={cn("text-[11px] select-none pointer-events-none opacity-80", color.text, HALO_GUARDA)}
+                    style={{ paintOrder: "stroke" }}
                   >
                     {guardaVisible(parte.guarda, width - 16) || "[…]"}
                   </text>
@@ -1732,7 +1796,12 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
               )}
               style={estiloTxtSvg}
             >
-              {node.nombre}
+              {/* Dos líneas caben en la cabecera; lo que sobra, con «…». */}
+              {lineasSvg(
+                nombreEn(width - 16, 14, Math.max(1, Math.floor((HEAD - 6) / (tamanoNombre(14) * 1.15)))),
+                xSegunAlineacion(node.estilo, width),
+                tamanoNombre(14) * 1.15
+              )}
             </text>
           </>
         ) : swimlane ? (
@@ -1761,9 +1830,14 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
               )}
               style={estiloTxtSvg}
             >
-              {node.nombre}
+              {/* Rotado, su ancho es el ALTO del carril; la banda da una línea. */}
+              {nombreEn(height - 16, 14, 1)[0]}
             </text>
           </>
+        ) : fragmento ? (
+          // El nombre del fragmento ES su guarda y ya se pinta junto a la
+          // pestaña: repetirlo como título grande lo montaba sobre el «alt».
+          null
         ) : blob ? (
           // El nombre va DENTRO del borde de abajo: en una elipse las esquinas
           // no existen, y ahí el óvalo ya no tapa a ningún hijo.
@@ -1779,7 +1853,8 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
             )}
             style={estiloTxtSvg}
           >
-            {node.nombre}
+            {/* Cerca del borde de abajo la elipse se estrecha: ~60 % del ancho. */}
+            {nombreEn(width * 0.6, 16, 1)[0]}
           </text>
         ) : (
           <>
@@ -1810,10 +1885,13 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
             )}
             style={estiloTxtSvg}
           >
-            {node.nombre}
+            {/* Una línea: debajo empiezan los hijos. Se descuenta el margen
+                izquierdo (con o sin logo) y la insignia de la esquina. */}
+            {nombreEn(width - (node.icono ? 36 : 12) - 20, 18, 1)[0]}
           </text>
           </>
         )}
+        {numeroPaso && <PasoBadge numero={numeroPaso} cx={0} cy={0} />}
         <ChangeStateBadge estado={node.estado_comparativo} x={width - 2} />
         {editorEnLienzo(width, 34)}
         {onResizeMouseDown && (
@@ -2266,6 +2344,7 @@ export const DesignerNodeComponent: React.FC<NodeComponentProps> = ({
         />
       )}
       {editorEnLienzo(nodeW, nodeH)}
+      {numeroPaso && <PasoBadge numero={numeroPaso} cx={compact ? nodeW / 2 - nodeH / 2 : 0} cy={0} />}
       <ChangeStateBadge
         estado={node.estado_comparativo}
         // Esquina superior derecha de la FORMA dibujada (no de la caja lógica).
@@ -2358,7 +2437,11 @@ export const DesignerLinkComponent: React.FC<LinkComponentProps> = ({
   // `consume [HTTPS/JSON]` se parte en dos renglones: la acción y, debajo y más
   // tenue, la tecnología — como en C4, donde esa segunda línea es la mitad del
   // valor de la relación y en un solo renglón se pierde.
-  const { texto, nota } = splitEdgeLabel(link.descripcion);
+  // El número del paso (`1. redirige…`) sale de la etiqueta y va en un círculo
+  // al lado (#846): dentro del texto competía con la acción y se leía como
+  // parte de ella. Un mensaje de secuencia sin prefijo muestra su `orden`.
+  const { numero, texto, nota } = partesDeEtiqueta(link.descripcion);
+  const numeroPaso = numero ?? (link.orden !== undefined ? String(link.orden) : undefined);
   const labelText = truncateEdgeLabel(texto);
   const notaText = nota ? truncateEdgeLabel(nota) : "";
   const { width: labelWidth, height: labelHeight } = edgeLabelBox(
@@ -2543,6 +2626,13 @@ export const DesignerLinkComponent: React.FC<LinkComponentProps> = ({
               </text>
             )}
           </>
+        )}
+        {numeroPaso && (
+          <PasoBadge
+            numero={numeroPaso}
+            cx={sinEtiqueta ? labelX : labelX - labelWidth / 2 - pasoBadgeRadio(numeroPaso) - 3}
+            cy={labelY}
+          />
         )}
       </g>
     </g>
