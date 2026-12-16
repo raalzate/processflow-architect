@@ -20,6 +20,7 @@ import type { DiscardedFieldEdit } from "../../../src/lib/collaboration/field-co
 import { assertEncodedProject, assertJson } from "../../../src/lib/collaboration/validation";
 import { encodeProject } from "../../../src/lib/collaboration/graph-codec";
 import { writePrivateJson } from "./journal";
+import type { Codec } from "./vault";
 import { deRegistro } from "../../../src/lib/registro";
 
 const encode = (v: Uint8Array) => Buffer.from(v).toString("base64");
@@ -97,10 +98,13 @@ export class BranchStore {
     private file: string,
     private shared: SharedDocument,
     private changed: () => void = () => {},
+    /** Copia prestada: el archivo va sellado con la llave del anfitrión (#756). */
+    private codec?: Codec,
   ) {
     this.documents.set("shared", shared);
     if (existsSync(file)) {
-      const saved = JSON.parse(readFileSync(file, "utf8")) as StoredBranches;
+      const bytes = readFileSync(file);
+      const saved = JSON.parse((codec ? codec.open(bytes) : bytes).toString("utf8")) as StoredBranches;
       if (saved.format !== "processflow-branches/1" || saved.history?.format !== "processflow-history/1")
         throw new Error("El historial de ramas es incompatible; se conserva para recuperar.");
       if (
@@ -154,10 +158,10 @@ export class BranchStore {
     };
   }
   private persist() {
-    if (this.history) writePrivateJson(this.file, this.pack());
+    if (this.history) writePrivateJson(this.file, this.pack(), this.codec);
   }
   private transaction(history: DiagramHistory, docs: Map<string, SharedDocument>, pending: Operation[]) {
-    writePrivateJson(this.file, this.pack(history, docs, pending));
+    writePrivateJson(this.file, this.pack(history, docs, pending), this.codec);
     this.committing = true;
     try {
       for (const [id, previous] of this.documents) if (docs.get(id) !== previous) {

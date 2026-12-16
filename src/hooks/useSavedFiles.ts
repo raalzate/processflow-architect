@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import { mergeProjectedFiles } from "@/lib/collaboration/local-files";
 import type { SavedFile } from "@/lib/types";
 import {
@@ -13,7 +14,7 @@ export function useSavedFiles(initial: SavedFile[] = []) {
   const setStorageProjection = useCallback((projection?: { fileId: string; canonical: Partial<SavedFile> }) => { storageProjection.current = projection; }, []);
   const [savedFiles, setSavedFiles] = useState<SavedFile[]>(() => {
     try {
-      const raw = localStorage.getItem(STORAGE_SAVED_FILES);
+      const raw = projectStorage.getItem(STORAGE_SAVED_FILES);
       if (!raw) return initial;
       const parsed = JSON.parse(raw);
       // Los proyectos de antes de las organizaciones no tienen `orgId`, y uno con
@@ -56,13 +57,13 @@ export function useSavedFiles(initial: SavedFile[] = []) {
           return value;
         };
       };
-      const raw = localStorage.getItem(STORAGE_SAVED_FILES);
+      const raw = projectStorage.getItem(STORAGE_SAVED_FILES);
       const parsed = raw ? JSON.parse(raw) : before;
       const persisted = Array.isArray(parsed) ? parsed : [parsed];
       const projection = storageProjection.current;
       const merged = mergeProjectedFiles(persisted, before, files, projection);
       const json = JSON.stringify(merged, getCircularReplacer());
-      localStorage.setItem(STORAGE_SAVED_FILES, json);
+      projectStorage.setItem(STORAGE_SAVED_FILES, json);
       // small debug trace to help diagnose persistence issues
       // (kept as console.debug so it doesn't clutter production logs)
       console.debug("Saved files to localStorage", { count: files.length });
@@ -72,7 +73,7 @@ export function useSavedFiles(initial: SavedFile[] = []) {
       pendingWrites.current--;
       if (!pendingWrites.current) {
         try {
-          const latest: SavedFile[] = JSON.parse(localStorage.getItem(STORAGE_SAVED_FILES) || "[]");
+          const latest: SavedFile[] = JSON.parse(projectStorage.getItem(STORAGE_SAVED_FILES) || "[]");
           if (Array.isArray(latest)) setSavedFiles(previous => latest.map(file => file.id === selectedRef.current ? previous.find(old => old.id === file.id) ?? file : file));
         } catch { /* Conservar los cambios locales pendientes. */ }
       }
@@ -88,7 +89,7 @@ export function useSavedFiles(initial: SavedFile[] = []) {
       if (event.key !== STORAGE_SAVED_FILES || event.storageArea !== localStorage) return;
       if (pendingWrites.current) return;
       try {
-        const incoming: SavedFile[] = event.newValue ? JSON.parse(event.newValue) : [];
+        const incoming: SavedFile[] = event.newValue ? JSON.parse(projectStorage.hydrate(event.newValue)!) : [];
         if (!Array.isArray(incoming)) return;
         // El proyecto activo recibe su contenido por el CRDT. Sustituirlo desde
         // otra ventana podría borrar un borrador aún no enviado al servicio.

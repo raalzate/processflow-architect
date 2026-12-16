@@ -1,5 +1,6 @@
 "use client";
 
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import * as React from "react";
 import { useState, useEffect, useMemo } from "react";
 import { ArrowLeft, Info, AlertTriangle, Building2, ChevronRight } from "lucide-react";
@@ -56,7 +57,7 @@ export default function MergerPage() {
     try {
       const lastFileId = localStorage.getItem(STORAGE_LAST_FILE_ID);
       if (lastFileId) {
-        const storedFiles = localStorage.getItem(STORAGE_SAVED_FILES);
+        const storedFiles = projectStorage.getItem(STORAGE_SAVED_FILES);
         if (storedFiles) {
           const files: SavedFile[] = JSON.parse(storedFiles);
           const file = files.find((f) => f.id === lastFileId);
@@ -68,7 +69,7 @@ export default function MergerPage() {
               { key: "design", label: "Modelo", graph: file.content },
             ];
             try {
-              const rawViews = localStorage.getItem(`views_${file.id}`);
+              const rawViews = projectStorage.getItem(`views_${file.id}`);
               if (rawViews) {
                 const views = JSON.parse(rawViews) as PersistedViews;
                 for (const v of views.customViews || []) {
@@ -134,18 +135,18 @@ export default function MergerPage() {
     const design = graphs.find((g) => g.key === "design");
     if (!design) throw new Error("Falta el grafo del Modelo.");
 
-    const storedFiles = localStorage.getItem(STORAGE_SAVED_FILES);
+    const storedFiles = projectStorage.getItem(STORAGE_SAVED_FILES);
     if (!storedFiles) throw new Error("No se encontraron archivos guardados.");
     const files: SavedFile[] = JSON.parse(storedFiles);
     const updatedFile: SavedFile = { ...currentFile, content: design.graph };
-    localStorage.setItem(
+    projectStorage.setItem(
       STORAGE_SAVED_FILES,
       JSON.stringify(files.map((f) => (f.id === currentFile.id ? updatedFile : f)))
     );
 
     // Vistas: sólo si el proyecto tiene persistencia de vistas.
     const viewsKey = `views_${currentFile.id}`;
-    const rawViews = localStorage.getItem(viewsKey);
+    const rawViews = projectStorage.getItem(viewsKey);
     if (rawViews) {
       try {
         const views = JSON.parse(rawViews) as PersistedViews;
@@ -153,7 +154,7 @@ export default function MergerPage() {
         views.customViews = (views.customViews || []).map((v) =>
           byKey.has(v.id) ? { ...v, graph: byKey.get(v.id)! } : v
         );
-        localStorage.setItem(viewsKey, JSON.stringify(views));
+        projectStorage.setItem(viewsKey, JSON.stringify(views));
       } catch {
         /* si las vistas no parsean, no bloqueamos el guardado del Modelo */
       }

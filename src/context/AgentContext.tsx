@@ -7,6 +7,7 @@
  * (clave `agent_state_<fileId>`). Lee apiKey/modelName/graphData del GraphContext.
  */
 
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import React, {
   createContext,
   useContext,
@@ -106,7 +107,7 @@ function storageKey(fileId: string) {
 
 function loadState(fileId: string): AgentState {
   try {
-    const raw = localStorage.getItem(storageKey(fileId));
+    const raw = projectStorage.getItem(storageKey(fileId));
     if (raw) {
       const parsed = JSON.parse(raw) as AgentState;
       // El estado anterior a 004 no tiene linajes: se normaliza al cargar
@@ -137,7 +138,7 @@ export function readStoredSharedArtifacts(fileId: string): Pick<AgentState, "ver
   const { versions, lineages, artifacts } = loadState(fileId); return { versions, lineages, artifacts };
 }
 export function writeStoredSharedArtifacts(fileId: string, shared: Pick<AgentState, "versions" | "lineages" | "artifacts">) {
-  localStorage.setItem(storageKey(fileId), JSON.stringify({ ...loadState(fileId), ...shared }));
+  projectStorage.setItem(storageKey(fileId), JSON.stringify({ ...loadState(fileId), ...shared }));
 }
 
 /** Serializa un artefacto a texto plano para inyectarlo como contexto. */
@@ -325,7 +326,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     const persist = async () => { try {
       const stored = loadState(sharedStorageScope ?? currentFileId);
       const privateMessages = mergeLocalFiles(stored.messages ?? [], before, messages);
-      localStorage.setItem(
+      projectStorage.setItem(
         storageKey(sharedStorageScope ?? currentFileId),
         JSON.stringify({ versions, lineages, artifacts, messages: privateMessages, activeVersionId } as AgentState)
       );

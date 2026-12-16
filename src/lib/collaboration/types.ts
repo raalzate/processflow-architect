@@ -117,6 +117,8 @@ export interface CollaborationResult {
   purges?: CollaborationPurge[];
   /** Copias prestadas cuyo contenido no puede salir de la app (el anfitrión no permite exportar). */
   sealed?: string[];
+  /** Todas las copias prestadas, permitan exportar o no: su contenido no se guarda en el renderer. */
+  borrowed?: string[];
 }
 export interface CollaborationEvent extends CollaborationResult {
   fileId: string;

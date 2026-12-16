@@ -7,7 +7,7 @@ import {
   type WatchHandle,
   type PathSnapshot,
 } from "@number0/iroh";
-import { existsSync, readFileSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from "node:crypto";
 import { freemem, networkInterfaces } from "node:os";
@@ -29,7 +29,8 @@ import type {
   CollaborationPurge,
   PurgeReason,
 } from "../../../src/lib/collaboration/types";
-import { Journal, writePrivateJson } from "./journal";
+import { Journal, writePrivateFile, writePrivateJson } from "./journal";
+import { Vault, newVaultKey, parseVaultKey, type Codec } from "./vault";
 import { deadline, readFrame, sendFrame } from "./wire";
 import { sanitizePresence, livePresence, presenceIsActivity, type Presence } from "../../../src/lib/collaboration/presence";
 import { packBoard } from "../../../src/lib/board-file";
@@ -107,6 +108,8 @@ interface StoredRoom {
   clock?: LeaseClock;
   /** Invitado: el anfitrión rechazó su acceso por revocación. */
   revoked?: boolean;
+  /** Anfitrión: llave que abre las copias prestadas. Nunca se escribe en el equipo del invitado. */
+  vaultKey?: string;
 }
 interface Config {
   key: number[];
@@ -118,6 +121,10 @@ interface Config {
 /** El reloj se persiste con esta granularidad: perder hasta este tramo sólo acorta el préstamo. */
 const CLOCK_SAVE_MS = 30_000;
 class RevokedAccess extends Error {}
+/** Lo que lee o cambia el contenido: imposible en una copia prestada todavía sellada. */
+const NEEDS_HISTORY = new Set<CollaborationCommand["type"]>([
+  "repair-connection", "history", "history-preview", "patch", "resolve-field-conflict", "undo", "redo", "recover",
+]);
 
 interface Request {
   presenceMode?: "stream-v1";
@@ -142,11 +149,15 @@ interface Response {
   branches?: BranchResponse;
   policy?: LeasePolicy;
   revoked?: boolean;
+  /** Llave de la copia prestada: sólo en el saludo, después de autenticar al invitado (#756). */
+  vaultKey?: string;
 }
 interface Room {
   stored: StoredRoom;
   document: SharedDocument;
-  journal: Journal;
+  /** Ausente en una copia prestada hasta que el anfitrión entrega la llave. */
+  journal?: Journal;
+  vault?: Vault;
   status: CollaborationStatus;
   seats: Seats;
   clients: Map<string, Connection>;
@@ -194,7 +205,7 @@ export class CollaborationEngine {
     private root: string,
     private event: (event: CollaborationEvent) => void = () => {},
     private dependencies: {
-      journal?: (file: string) => Journal;
+      journal?: (file: string, codec?: Codec) => Journal;
       publicNetwork?: boolean;
       /** Memoria libre para estimar el cupo; las pruebas la fijan para no depender de la máquina. */
       freeMemory?: () => number;
@@ -402,20 +413,14 @@ export class CollaborationEngine {
     const found = this.rooms.get(stored.fileId);
     if (found) return found;
     if (!validId(stored.projectId)) throw new Error("Identidad de proyecto inválida.");
-    const document = new SharedDocument(),
-      journalFile = join(this.root, stored.projectId, "updates.bin");
-    const journal = this.dependencies.journal?.(journalFile) ?? new Journal(journalFile);
-    try {
-      for (const update of journal.updates) document.receive(update);
-    } catch (error) {
-      journal.close();
-      document.destroy();
-      throw error;
+    if (stored.owner && !parseVaultKey(stored.vaultKey)) {
+      stored.vaultKey = newVaultKey();
+      this.saveConfig();
     }
+    const document = new SharedDocument();
     const room: Room = {
       stored,
       document,
-      journal,
       clients: new Map(),
       failures: 0,
       seats: new Seats(1),
@@ -439,15 +444,34 @@ export class CollaborationEngine {
         capacity: estimateCapacity({ freeMemoryBytes: this.freeMemory(), projectBytes: 0, mergeMs: 1 }),
       },
     };
+    // Una copia prestada no se abre hasta que el anfitrión entregue la llave (`unlock`).
+    if (stored.owner) {
+      const folder = join(this.root, stored.projectId);
+      this.openHistory(room, join(folder, "updates.bin"), join(folder, "branches.json"), initial);
+    } else this.rooms.set(stored.fileId, room);
+    return room;
+  }
+  /** Lee el historial guardado y lo conecta al documento: desde acá todo cambio queda en disco. */
+  private openHistory(room: Room, journalFile: string, branchesFile: string, initial?: SharedProject) {
+    const { stored, document, vault } = room;
+    const journal = this.dependencies.journal?.(journalFile, vault) ?? new Journal(journalFile, vault);
+    try {
+      for (const update of journal.updates) document.receive(update);
+    } catch (error) {
+      journal.close();
+      if (stored.owner) document.destroy();
+      throw error;
+    }
+    room.journal = journal;
     // El archivo de ramas ya es duradero. Restaurarlo no debe reescribirlo como una edición del diario.
     this.rooms.set(stored.fileId, room);
-    room.branches = new BranchStore(join(this.root, stored.projectId, "branches.json"), document, () => {
+    room.branches = new BranchStore(branchesFile, document, () => {
       room.revision++;
       if (room.stored.owner) {
         document.receiveRemote(room.branches!.defaultUpdate(document.vector()));
         this.notifyClients(room);
       }
-    });
+    }, vault);
     document.doc.on("update", (update: Uint8Array) => {
       if (room.status.initialized) room.networkLoad.record(update.byteLength * 1.4, Date.now());
       room.status.saved = false;
@@ -478,7 +502,47 @@ export class CollaborationEngine {
         room.status.error = `Documento en cuarentena: ${error instanceof Error ? error.message : String(error)}`;
       }
     }
-    return room;
+  }
+  /**
+   * Abre la copia prestada con la llave que acaba de entregar el anfitrión (#756, US4). Lo que
+   * una versión anterior dejó en claro se sella y se borra. Un anfitrión anterior no entrega
+   * llave: se usa una al azar, que muere con la app —la copia queda ilegible, no en claro—.
+   */
+  private unlock(room: Room, key: unknown) {
+    if (room.stored.owner || room.journal) return;
+    const folder = join(this.root, room.stored.projectId),
+      vault = new Vault(parseVaultKey(key) ?? randomBytes(32), room.stored.projectId),
+      journalFile = join(folder, `updates-${vault.tag}.sealed`),
+      branchesFile = join(folder, `branches-${vault.tag}.sealed`),
+      plainJournal = join(folder, "updates.bin"),
+      plainBranches = join(folder, "branches.json");
+    room.vault = vault;
+    try {
+      mkdirSync(folder, { recursive: true });
+      // Sellado con otra llave (la efímera de una sesión pasada): ya nadie puede abrirlo.
+      for (const name of readdirSync(folder))
+        if (name.endsWith(".sealed") && !name.endsWith(`-${vault.tag}.sealed`)) rmSync(join(folder, name), { force: true });
+      // Primero se sella y después se borra: si la app se cierra en medio, repetirlo no duplica (CRDT).
+      if (existsSync(plainJournal)) {
+        const plain = new Journal(plainJournal), sealed = new Journal(journalFile, vault);
+        try {
+          for (const update of plain.updates) sealed.append(update);
+        } finally {
+          plain.close();
+          sealed.close();
+        }
+        rmSync(plainJournal);
+      }
+      if (existsSync(plainBranches)) {
+        if (!existsSync(branchesFile)) writePrivateFile(branchesFile, vault.seal(readFileSync(plainBranches)));
+        rmSync(plainBranches);
+      }
+      this.openHistory(room, journalFile, branchesFile);
+    } catch (error) {
+      room.quarantined = true;
+      room.status.saved = false;
+      throw error;
+    }
   }
   private emit(room: Room, includeSnapshot = false) {
     if (room.disposed) return;
@@ -625,7 +689,7 @@ export class CollaborationEngine {
         if (command.type === "open") return { status: failed.status };
         throw new Error(failed.status.error);
       }
-      if (command.type === "borrowed") return { sealed: this.sealed() };
+      if (command.type === "borrowed") return { sealed: this.sealed(), borrowed: this.config.rooms.filter(r => !r.owner).map(r => r.fileId) };
       // Se entregan sin borrar: sólo se olvidan cuando el renderer confirma que quitó cada copia.
       if (command.type === "take-purges") return { purges: this.config.purges ?? [] };
       if (command.type === "ack-purges") {
@@ -690,6 +754,8 @@ export class CollaborationEngine {
         return this.result(room);
       }
       if (!room) throw new Error("El proyecto todavía no está vinculado.");
+      if (!room.journal && NEEDS_HISTORY.has(command.type))
+        throw new Error("Conecta con el anfitrión para abrir este proyecto compartido.");
       if (command.type === "repair-connection") {
         if (!room.status.saved || !room.branches?.enabled) throw new Error("Espera a que se recupere el historial antes de reparar.");
         room.branches.repairConnection(command.branchId, command.viewId, command.edgeId, this.actor(room), command.sourceId, command.targetId);
@@ -1166,6 +1232,7 @@ export class CollaborationEngine {
             presenceMode: request.presenceMode === "stream-v1" ? "stream-v1" : undefined,
             branches,
             policy: sanitizeLeasePolicy(room.stored.policy),
+            vaultKey: request.stage === "hello" ? room.stored.vaultKey : undefined,
           } satisfies Response;
           const serviceMs = performance.now() - serviceStart;
           if (request.stage === "sync") room.serviceCost.record(serviceMs, Date.now());
@@ -1336,6 +1403,7 @@ export class CollaborationEngine {
         throw new Error(response.error ?? "No se pudo sincronizar.");
       }
       this.touchLease(room, response.policy);
+      this.unlock(room, response.vaultKey);
       if (response.presenceMode === "stream-v1") this.enablePresenceStream(room.connection, room, room.connection.remoteId().toString(), false);
       const before = room.revision;
       if (!response.branches) room.document.receiveRemote(decode(response.update!));
@@ -1391,7 +1459,8 @@ export class CollaborationEngine {
       for (const connection of room.clients.values()) connection.close(BigInt(0), []);
       await room.syncTask;
       room.branches?.close();
-      room.journal.close();
+      room.journal?.close();
+      room.vault?.wipe();
       room.document.destroy();
       if (this.rooms.get(room.stored.fileId) === room) this.rooms.delete(room.stored.fileId);
     })());
@@ -1500,7 +1569,8 @@ export class CollaborationEngine {
     for (const room of this.rooms.values()) {
       if (room.disposing) continue;
       room.branches?.close();
-      room.journal.close();
+      room.journal?.close();
+      room.vault?.wipe();
       room.document.destroy();
     }
     this.rooms.clear();

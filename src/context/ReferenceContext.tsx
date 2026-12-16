@@ -9,6 +9,7 @@
 // agente Constructor al proponer, corregir y responder.
 // =============================================================================
 
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import React, {
   createContext,
   useContext,
@@ -39,7 +40,7 @@ function storageKey(fileId: string) {
 
 function loadDocs(fileId: string): ReferenceDoc[] {
   try {
-    const raw = localStorage.getItem(storageKey(fileId));
+    const raw = projectStorage.getItem(storageKey(fileId));
     if (raw) return JSON.parse(raw) as ReferenceDoc[];
   } catch {
     /* ignore */
@@ -48,7 +49,7 @@ function loadDocs(fileId: string): ReferenceDoc[] {
 }
 export const readStoredReferences = loadDocs;
 export function writeStoredReferences(fileId: string, docs: ReferenceDoc[]) {
-  localStorage.setItem(storageKey(fileId), JSON.stringify(docs));
+  projectStorage.setItem(storageKey(fileId), JSON.stringify(docs));
 }
 
 export interface ReferenceContextType {
@@ -90,7 +91,7 @@ export function ReferenceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!currentFileId) return;
     try {
-      localStorage.setItem(storageKey(sharedStorageScope ?? currentFileId), JSON.stringify(docs));
+      projectStorage.setItem(storageKey(sharedStorageScope ?? currentFileId), JSON.stringify(docs));
     } catch {
       /* ignore quota */
     }
