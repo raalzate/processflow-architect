@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CollaborationEngine } from "../engine";
@@ -69,7 +69,9 @@ describe("admisión automática multirruta y resolución de campos simultáneos"
       expect(joined.status?.connected).toBe(true);
       await guest.close();
 
-      const journal = join(guestRoot, projectId, "updates.bin");
+      // La copia del invitado va sellada con la llave del anfitrión (#756).
+      const sealed = readdirSync(join(guestRoot, projectId)).find(f => /^updates-.+\.sealed$/.test(f))!;
+      const journal = join(guestRoot, projectId, sealed);
       const previousBytes = statSync(journal).size;
       guest = new CollaborationEngine(guestRoot, undefined, { publicNetwork: false });
       await guest.start();

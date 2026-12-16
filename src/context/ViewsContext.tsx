@@ -7,6 +7,7 @@
  * como contexto al agente. Persiste por proyecto en localStorage (`views_<fileId>`).
  */
 
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import React, {
   createContext,
   useContext,
@@ -59,7 +60,7 @@ function storageKey(fileId: string) {
 
 function loadViews(fileId: string): PersistedViews {
   try {
-    const raw = localStorage.getItem(storageKey(fileId));
+    const raw = projectStorage.getItem(storageKey(fileId));
     if (raw) return JSON.parse(raw) as PersistedViews;
   } catch {
     /* ignore */
@@ -86,7 +87,7 @@ export function readStoredViews(fileId: string): PersistedViews {
 export function writeStoredViews(fileId: string, vistas: PersistedViews): void {
   if (!fileId) return;
   try {
-    localStorage.setItem(storageKey(fileId), JSON.stringify(vistas));
+    projectStorage.setItem(storageKey(fileId), JSON.stringify(vistas));
   } catch {
     /* sin localStorage no hay dónde sembrarlas; el proyecto abre con el Modelo */
   }
@@ -239,7 +240,7 @@ export function ViewsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!currentFileId) return;
     try {
-      localStorage.setItem(
+      projectStorage.setItem(
         storageKey(sharedStorageScope ?? currentFileId),
         JSON.stringify({
           customViews,

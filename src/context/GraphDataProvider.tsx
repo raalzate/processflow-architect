@@ -1,5 +1,6 @@
 "use client";
 
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import React, {
   useState,
   useMemo,
@@ -280,7 +281,7 @@ export function GraphDataProvider({ children }: GraphDataProviderProps) {
       if (storedModel) setModelName(storedModel);
 
       // Cargar archivos
-      const storedFiles = localStorage.getItem(STORAGE_SAVED_FILES);
+      const storedFiles = projectStorage.getItem(STORAGE_SAVED_FILES);
       if (storedFiles) {
         let filesParsed: any;
         try {

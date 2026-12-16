@@ -34,6 +34,7 @@ import { writeStoredSharedArtifacts } from "./AgentContext";
 import { useToast } from "@/hooks/use-toast";
 import { canExportShared, type LeasePolicy } from "@/lib/collaboration/lease";
 import { purgeBorrowedStorage } from "@/lib/collaboration/borrowed-storage";
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import { EXPORT_DENIED_MESSAGE, setExportDeniedNotifier, setExportRule } from "@/lib/export-gate";
 import type { CollaborationPurge, PurgeReason } from "@/lib/collaboration/types";
 
@@ -120,7 +121,11 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
   const refreshSealed = useCallback(() => {
     void hostBridge()
       ?.collaborationCommand?.({ type: "borrowed", fileId: "" })
-      .then(r => setSealedFileIds(r.sealed ?? []))
+      .then(r => {
+        setSealedFileIds(r.sealed ?? []);
+        // El motor manda: lo prestado no se guarda en claro y lo que no lo es, sí se guarda.
+        if (r.borrowed) projectStorage.reconcile(r.borrowed);
+      })
       .catch(() => {});
   }, []);
   const latestPresence = useRef<Omit<PresenceInput, "name"> | undefined>(undefined);
@@ -222,6 +227,8 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
   const selectedResult = useCallback((result: CollaborationResult) => {
     const active = current.current,
       w = result.workspace;
+    // Antes de que el contenido recibido llegue a cualquier guardado del renderer (#756).
+    if (result.status && !result.status.owner) projectStorage.borrow(result.status.fileId);
     if (w) {
       setWorkspace(w);
       const scope = `${active.graph.currentFileId}::${active.previewCommitId ? `version:${active.previewCommitId}` : active.branchId}`;
@@ -385,6 +392,7 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
       const g = current.current.graph;
       if (g.savedFiles.some(f => f.id === fileId)) g.handleFileDelete(fileId);
       try {
+        projectStorage.retire(fileId);
         purgeBorrowedStorage(localStorage, fileId);
       } catch {
         /* sin almacenamiento local no queda rastro que quitar */
@@ -611,7 +619,14 @@ export function CollaborationProvider({ children }: { children: React.ReactNode 
         emptyGraphData("Proyecto compartido", new Date().toISOString()),
       );
       if (!id) throw new Error("No se pudo crear la copia local.");
-      const result = await run({ type: "join", fileId: id, invitation, name: current.current.displayName });
+      projectStorage.begin(id);
+      let joined = false;
+      const result = await run({ type: "join", fileId: id, invitation, name: current.current.displayName })
+        .then(r => {
+          joined = true;
+          return r;
+        })
+        .finally(() => projectStorage.end(id, joined));
       // Provider selection/hydration opens the persisted link and applies its state.
       if (result.status && current.current.graph.currentFileId === id) setStatus(result.status);
       const initial = current.current.project;

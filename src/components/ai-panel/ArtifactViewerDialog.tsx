@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { draftKey, projectStorage } from "@/lib/collaboration/project-storage";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { exportAllowed, guardExport } from "@/lib/export-gate";
 import { useGraphContext } from "@/context/GraphContext";
 import { useAgent } from "@/context/AgentContext";
@@ -44,26 +45,24 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Clave del borrador: sobrevive cerrar la modal sin guardar. */
-const draftKey = (id: string) => `artifact_draft_${id}`;
-
-function readDraft(id: string): string | null {
+// El borrador sobrevive cerrar la modal sin guardar; `key` sale de `draftKey`.
+function readDraft(key: string): string | null {
   try {
-    return localStorage.getItem(draftKey(id));
+    return projectStorage.getItem(key);
   } catch {
     return null;
   }
 }
-function writeDraft(id: string, text: string): void {
+function writeDraft(key: string, text: string): void {
   try {
-    localStorage.setItem(draftKey(id), text);
+    projectStorage.setItem(key, text);
   } catch {
     /* sin cuota: el borrador es una comodidad, no puede romper la edición */
   }
 }
-function clearDraft(id: string): void {
+function clearDraft(key: string): void {
   try {
-    localStorage.removeItem(draftKey(id));
+    projectStorage.removeItem(key);
   } catch {
     /* ignore */
   }
@@ -98,7 +97,11 @@ export function ArtifactViewerDialog({
   artifact: Artifact | null;
   onClose: () => void;
 }) {
-  const { allNodes } = useGraphContext();
+  const { allNodes, currentFileId } = useGraphContext();
+  const claveBorrador = useCallback(
+    (id: string) => draftKey(id, projectStorage.isBorrowed(currentFileId) ? currentFileId! : undefined),
+    [currentFileId],
+  );
   const { editArtifact } = useAgent();
   const { toast } = useToast();
   const [editing, setEditing] = useState(false);
@@ -123,7 +126,7 @@ export function ArtifactViewerDialog({
     setEditing(false);
     setDraft("");
     setTitulo("");
-    const guardado = artifact ? readDraft(artifact.id) : null;
+    const guardado = artifact ? readDraft(claveBorrador(artifact.id)) : null;
     setRescate(guardado && guardado !== source ? guardado : null);
   }, [artifact?.id, source]);
 
@@ -138,10 +141,10 @@ export function ArtifactViewerDialog({
   useEffect(() => {
     if (!artifact || !editing) return;
     if (draft === source) {
-      clearDraft(artifact.id);
+      clearDraft(claveBorrador(artifact.id));
       return;
     }
-    const t = setTimeout(() => writeDraft(artifact.id, draft), 400);
+    const t = setTimeout(() => writeDraft(claveBorrador(artifact.id), draft), 400);
     return () => clearTimeout(t);
   }, [artifact, editing, draft, source]);
 
@@ -190,7 +193,7 @@ export function ArtifactViewerDialog({
     }
     if (!sucio) return;
     editArtifact(artifact.id, draft, renombrado ? titulo : undefined);
-    clearDraft(artifact.id);
+    clearDraft(claveBorrador(artifact.id));
     setEditing(false);
     // La revisión nueva es otro artefacto: el visor se cierra en vez de mostrar
     // una versión que ya quedó atrás (el panel muestra la vigente).
@@ -205,7 +208,7 @@ export function ArtifactViewerDialog({
     // Sólo el cuerpo tiene borrador persistido: un renombre sin guardar se pierde
     // al cerrar, y ofrecer «recuperar» un cuerpo idéntico sería ruido.
     if (sucio && artifact && draft !== source) {
-      writeDraft(artifact.id, draft);
+      writeDraft(claveBorrador(artifact.id), draft);
       setRescate(draft);
     }
     setEditing(false);
@@ -304,7 +307,7 @@ export function ArtifactViewerDialog({
               size="sm"
               className="h-6 text-2xs"
               onClick={() => {
-                if (artifact) clearDraft(artifact.id);
+                if (artifact) clearDraft(claveBorrador(artifact.id));
                 setRescate(null);
               }}
             >

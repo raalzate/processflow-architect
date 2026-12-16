@@ -292,8 +292,24 @@ del préstamo es `src/lib/collaboration/lease.ts` y la aplica el motor del main.
 **No es DRM.** Capturas de pantalla, la memoria del proceso o un cliente modificado
 quedan fuera de alcance: lo que se garantiza es que la aplicación legítima no deja una
 copia durable ni utilizable. El tiempo se mide desde el máximo reloj observado, así que
-atrasar la hora del sistema no prolonga el préstamo. Pendiente: cifrar en reposo la
-copia del invitado con una llave que entregue el anfitrión por sesión.
+atrasar la hora del sistema no prolonga el préstamo.
+
+**En el disco del invitado no queda nada legible.** El anfitrión guarda una llave por
+proyecto y la entrega sólo después de autenticar al invitado, por el canal cifrado. El
+invitado la tiene en memoria y con ella sella el historial y las ramas (AES-256-GCM,
+`main/services/collaboration/vault.ts`). Al reiniciar la aplicación, el proyecto aparece
+vacío y bloqueado hasta que el anfitrión vuelve a conectarse; ahí se abre, con los cambios
+que no se habían entregado. En consecuencia:
+
+- El renderer no escribe el contenido prestado en `localStorage`: lo tiene en memoria y en
+  el catálogo queda una entrada «Proyecto compartido» sin datos
+  (`src/lib/collaboration/project-storage.ts`). El chat privado con el agente y los
+  borradores de artefactos sobre un proyecto prestado duran lo que dura la sesión.
+- Una copia en claro de una versión anterior se sella la próxima vez que el anfitrión se
+  conecta. Hasta entonces sigue en claro, sujeta al plazo del préstamo.
+- Un anfitrión anterior a esta versión no entrega llave. El invitado trabaja igual, con una
+  llave al azar que muere con la aplicación: lo que no haya entregado antes de cerrarla se
+  pierde.
 
 Las flechas que apuntan a identificadores ausentes se conservan en el documento
 compartido. Si el componente llega después de una desconexión, la flecha reaparece

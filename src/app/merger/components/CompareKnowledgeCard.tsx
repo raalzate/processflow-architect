@@ -10,6 +10,7 @@
  * proyecto ni el archivo. La lógica vive en `src/lib/ontology/diff.ts`.
  */
 
+import { projectStorage } from "@/lib/collaboration/project-storage";
 import React, { useEffect, useRef, useState } from "react";
 import { GitCompare, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ import type { PersistedViews } from "@/lib/views-types";
 
 const vistasGuardadas = (id: string): PersistedViews | undefined => {
   try {
-    const raw = localStorage.getItem(`views_${id}`);
+    const raw = projectStorage.getItem(`views_${id}`);
     return raw ? sanitizeViews(JSON.parse(raw)) : undefined;
   } catch {
     return undefined;
@@ -32,7 +33,7 @@ const vistasGuardadas = (id: string): PersistedViews | undefined => {
 
 const otrosTableros = (actual: string): SavedFile[] => {
   try {
-    return (JSON.parse(localStorage.getItem(STORAGE_SAVED_FILES) ?? "[]") as SavedFile[]).filter((f) => f.id !== actual);
+    return (JSON.parse(projectStorage.getItem(STORAGE_SAVED_FILES) ?? "[]") as SavedFile[]).filter((f) => f.id !== actual);
   } catch {
     return [];
   }
