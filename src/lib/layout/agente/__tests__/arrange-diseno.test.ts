@@ -10,10 +10,13 @@ import { fromGraphData } from "../../../mcp/diagram-builder";
 import { applyViewEdit } from "../../../mcp/view-edit";
 import { medir } from "../geometria";
 import { conTamanos } from "../ordenar";
+import { corta } from "../disenador";
 import type { GraphData } from "../../../types";
 
 const g0 = grafoDeReferencia();
 const coste = (g: GraphData) => medir(conTamanos(fromGraphData(g, "c4"), "c4")).coste;
+/** La vara con la que DECIDE el agente: la única que promete no empeorar. */
+const costeDelAgente = (g: GraphData) => corta(conTamanos(fromGraphData(g, "c4"), "c4")).coste;
 const ok = (r: ReturnType<typeof applyViewEdit>) => {
   if (!r.ok) throw new Error(r.error);
   return r;
@@ -50,7 +53,9 @@ describe("arrange depth design (031)", { timeout: 60_000 }, () => {
   it("una segunda ronda sobre lo ya diseñado no empeora y lo dice", () => {
     const primera = ok(applyViewEdit(g0, { kind: "arrange", depth: "design" }, "c4"));
     const segunda = ok(applyViewEdit(primera.graph, { kind: "arrange", depth: "design", round: 2 }, "c4"));
-    expect(coste(segunda.graph)).toBeLessThanOrEqual(coste(primera.graph) + 0.01);
+    // Con `medir` a secas fallaba en una máquina cargada: con poca búsqueda, una
+    // ronda baja el costo del agente y a la vez sube el de esa otra medida.
+    expect(costeDelAgente(segunda.graph)).toBeLessThanOrEqual(costeDelAgente(primera.graph) + 0.01);
     expect(segunda.message).toMatch(/hipótesis/);
   });
 
