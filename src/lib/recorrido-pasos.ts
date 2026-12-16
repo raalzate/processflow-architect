@@ -110,6 +110,15 @@ function pasosDeSpec(nodo: NodoDelRecorrido | undefined, tipo: SpecStep["tipo"],
   return (nodo?.spec?.stories ?? []).filter((p) => p.tipo === tipo && p.ref === ref);
 }
 
+/**
+ * La descripción de una caja, si dice algo. Un contenedor sin descripción
+ * hereda su propio nombre al exportarse, y repetirlo no es una nota.
+ */
+function descripcionUtil(nodo: NodoDelRecorrido | undefined): string | undefined {
+  const d = nodo?.descripcion?.trim();
+  return d && d !== nodo?.nombre.trim() && d !== sinNumero(nodo?.nombre ?? "").trim() ? d : undefined;
+}
+
 const sinDuplicados = (xs: string[]) => [...new Set(xs)];
 
 /**
@@ -156,7 +165,8 @@ export function pasosDelRecorrido(
       ...pasosDeSpec(origen, "salida", e.targetId).flatMap((p) => contarPasoDeSpec(nombre(e.sourceId), p)),
       ...pasosDeSpec(destino, "entrada", e.sourceId).flatMap((p) => contarPasoDeSpec(nombre(e.targetId), p)),
     ];
-    if (destino?.descripcion?.trim()) notas.push(`${nombre(e.targetId)}: ${destino.descripcion.trim()}`);
+    const descripcion = descripcionUtil(destino);
+    if (descripcion) notas.push(`${nombre(e.targetId)}: ${descripcion}`);
 
     pasos.push({
       numero,
@@ -191,8 +201,9 @@ export function pasosDelRecorrido(
         .filter((p) => p.tipo === "salida" && p.hace.trim())
         .map((p) => `${p.hace.trim()} → ${nombre(p.ref)}`),
     ];
+    const descripcion = descripcionUtil(n);
     const notas = [
-      ...(n.descripcion?.trim() ? [n.descripcion.trim()] : []),
+      ...(descripcion ? [descripcion] : []),
       ...(n.spec?.requirements ?? []).map((r) => r.texto.trim()).filter(Boolean),
     ];
     pasos.push({
