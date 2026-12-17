@@ -10,6 +10,8 @@
  * de un compañero apuntando a una carpeta que allí no existe.
  */
 
+import { deRegistro } from "./registro";
+
 /** localStorage: `{ [projectId]: rutaBase }`. */
 export const SOURCE_BASE_KEY = "source_base_by_project";
 
@@ -38,7 +40,7 @@ export function leerRutaBase(
   projectId: string | null | undefined
 ): string | undefined {
   if (!projectId) return undefined;
-  return normalizarRutaBase(leerMapa(storage)[projectId]);
+  return normalizarRutaBase(deRegistro(leerMapa(storage), projectId));
 }
 
 /** Guarda (o borra, si viene vacía) la ruta base de un proyecto. */

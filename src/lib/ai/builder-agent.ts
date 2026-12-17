@@ -690,7 +690,8 @@ export function resumenDeVista(input: BuilderAgentInput) {
  *                 tocar el que había —o tocándolo cuando sólo le preguntaban—.
  *
  * Devuelve `null` cuando el atajo no aplica: ahí sigue el bucle de siempre. El
- * modo elegido y por qué quedan en la traza (FR-001).
+ * porqué queda en la traza (FR-001) como un PENSAMIENTO: el nombre del modo es
+ * vocabulario del arnés y al humano no le dice nada.
  */
 export async function despachar(
   input: BuilderAgentInput,
@@ -709,7 +710,9 @@ export async function despachar(
   const resumen = resumenDeVista(input);
   const intencion = classifyIntent(input.message, resumen);
   let modo = forzado ?? intencion.modo;
-  paso({ type: "decision", content: `Modo ${modo}: ${forzado ? "lo eligió el humano." : intencion.motivo}` });
+  // Lo forzado ya quedó escrito con las palabras del humano; lo dudoso se cuenta
+  // cuando se resuelve, no antes.
+  if (!forzado && modo !== "ambiguo") paso({ type: "thought", content: intencion.motivo });
 
   if (modo === "ambiguo") {
     // Las reglas no alcanzaron: una inferencia corta, con la conversación a la
@@ -724,9 +727,9 @@ export async function despachar(
         { mode: input.mode, provider: input.provider, model: input.model }
       );
       modo = decidido.modo;
-      paso({ type: "decision", content: `Modo ${modo}: ${decidido.motivo}` });
+      paso({ type: "thought", content: decidido.motivo });
     } catch (e: any) {
-      paso({ type: "observation", content: `No pude desempatar la intención con el modelo: ${e?.message ?? e}` });
+      paso({ type: "thought", content: `No pude desempatar la intención con el modelo: ${e?.message ?? e}` });
     }
   }
 
@@ -760,7 +763,7 @@ export async function despachar(
     // vista corregida y se dice qué cambió (#806). Borrar queda afuera: lo
     // destructivo va por el camino que confirma.
     if (conContenido && intencion.accion !== "eliminar" && destinoDe(input.message).kind === "activa") {
-      paso({ type: "decision", content: `Modo refinar: ${plan.motivo} Se aplica como corrección sobre la vista.` });
+      paso({ type: "thought", content: `${plan.motivo} Se aplica como corrección sobre la vista.` });
       return creativo(input, deps, steps, paso, true);
     }
     // Lo demás lo atiende el agente de siempre.
@@ -1091,7 +1094,7 @@ async function disponer(
 ): Promise<BuilderAgentResult> {
   const trazo = ronda === 1 ? pideTrazo(input.message) : null;
   if (trazo) {
-    paso({ type: "decision", content: "Modo disposición: pide un trazo para las relaciones; lo aplica el lienzo, sin el modelo." });
+    paso({ type: "thought", content: "Pide un trazo para las relaciones; lo aplica el lienzo, sin el modelo." });
     const state = await ejecutar({ tool: "arrange_view", args: { routing: trazo } }, deps, estado, paso);
     const ultimo = state.pasos[state.pasos.length - 1];
     const texto = ultimo.texto.replace(/^✅\s*/, "");
@@ -1099,11 +1102,11 @@ async function disponer(
   }
 
   paso({
-    type: "decision",
+    type: "thought",
     content:
       ronda === 1
-        ? "Modo disposición: es un pedido de geometría. La IA revisa el lienzo; pruebo disposiciones, orden de grupos, movimientos de cajas y trazo en varias simulaciones, mido cada hipótesis con lo que ve una persona y me quedo con lo que mejora."
-        : `Modo disposición, ronda ${ronda}: sigo desde la disposición actual con movimientos más amplios.`,
+        ? "Es un pedido de geometría. La IA revisa el lienzo; pruebo disposiciones, orden de grupos, movimientos de cajas y trazo en varias simulaciones, mido cada hipótesis con lo que ve una persona y me quedo con lo que mejora."
+        : `Ronda ${ronda}: sigo desde la disposición actual con movimientos más amplios.`,
   });
 
   // El orden de grupos lo sugiere la IA (sólo nombres); la medida decide si sirve.

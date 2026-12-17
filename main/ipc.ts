@@ -44,6 +44,7 @@ import { deleteKokoro, downloadKokoro, kokoroStatus } from './services/kokoro-mo
 import { leerSitio } from './services/brand-site';
 import { playgroundListTools, playgroundCallTool } from './services/mcp-playground';
 import { cancelAgentCli, cliStatus, generateWithCli, runAgentCli } from './services/agent-cli';
+import { leerContexto } from './services/context-files';
 import { carpetasPermitidas, initRegistroCarpetas, registrarCarpeta } from './services/agent-cli-dirs';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
@@ -144,21 +145,26 @@ export function registerIpcHandlers() {
     const v = validarGenerate(input);
     return v.ok ? generateWithCli(v.input, depsCli()) : { ok: false, error: v.error };
   });
-  // Carpeta de contexto para el chat del agente (#460): el selector NATIVO de
-  // carpetas, así el humano nunca escribe una ruta a mano. null = canceló.
-  ipcMain.handle('agent-cli-pick-dir', async (event: IpcMainInvokeEvent) => {
+  // Contexto de referencia: el selector NATIVO, así el humano nunca escribe una
+  // ruta a mano (#460). Carpetas y archivos van por separado porque Windows y
+  // Linux no admiten elegir las dos cosas en el mismo diálogo. [] = canceló.
+  ipcMain.handle('context-pick', async (event: IpcMainInvokeEvent, tipo: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-    const opts = {
-      title: 'Carpeta de contexto para el agente',
-      buttonLabel: 'Adjuntar carpeta',
-      properties: ['openDirectory'] as Array<'openDirectory'>,
+    const carpeta = tipo === 'carpeta';
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Contexto de referencia',
+      buttonLabel: 'Agregar al contexto',
+      properties: [carpeta ? 'openDirectory' : 'openFile', 'multiSelections'],
     };
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
-    if (r.canceled || !r.filePaths[0]) return null;
-    // #462: sólo lo elegido acá se acepta después como carpeta adjunta.
-    await registrarCarpeta(r.filePaths[0]);
-    return r.filePaths[0];
+    if (r.canceled) return [];
+    // #462: sólo lo elegido acá se acepta después para leerlo o dárselo al CLI.
+    for (const ruta of r.filePaths) await registrarCarpeta(ruta);
+    return r.filePaths.map((ruta) => ({ ruta, tipo: carpeta ? 'carpeta' : 'archivo' }));
   });
+  ipcMain.handle('context-read', async (_e, rutas: unknown, pedido: unknown, tope: unknown) =>
+    leerContexto(rutas, pedido, tope, carpetasPermitidas())
+  );
 
   // --- Servidor MCP embebido (HTTP, opt-in desde Ajustes) ---
   ipcMain.handle('mcp-server-start', async (_e, port?: number) => startMcpHttp(port));

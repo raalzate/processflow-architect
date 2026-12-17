@@ -75,6 +75,8 @@ export interface CapacidadesHost {
   updater: boolean;
   /** Chat con Claude Code / Codex: lanzar corridas y consultar qué CLI hay. */
   chatCli: boolean;
+  /** Elegir carpetas y archivos del equipo como contexto, y leerlos. */
+  contextoLocal: boolean;
   /** El CLI como motor de texto del router (feature 021). */
   motorCli: boolean;
   /** Generación con un proveedor de nube; la llave vive en el host, nunca acá. */
@@ -102,6 +104,7 @@ export const SIN_CAPACIDADES: CapacidadesHost = Object.freeze({
   mcpPlayground: false,
   updater: false,
   chatCli: false,
+  contextoLocal: false,
   motorCli: false,
   iaRemota: false,
   pdf: false,
@@ -128,6 +131,7 @@ export function capacidadesDe(bridge: Partial<HostBridge> | undefined): Capacida
     mcpPlayground: tiene("mcpPlaygroundListTools") && tiene("mcpPlaygroundCall"),
     updater: tiene("checkForUpdates"),
     chatCli: tiene("agentCliSend") && tiene("agentCliStatus"),
+    contextoLocal: tiene("contextPick") && tiene("contextRead"),
     motorCli: tiene("agentCliGenerate"),
     iaRemota: tiene("remoteGenerate"),
     pdf: tiene("generatePdf"),

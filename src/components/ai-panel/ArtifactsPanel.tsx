@@ -52,7 +52,7 @@ export function ArtifactsPanel() {
 
   if (!visibleArtifacts.length && !selected) {
     return (
-      <div className="border-t px-2 py-3 text-2xs text-muted-foreground">
+      <div className="border-t px-2 py-3 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5 font-medium text-foreground/70">
           <Sparkles className="h-3.5 w-3.5 text-primary" /> Artefactos
         </span>
@@ -65,7 +65,7 @@ export function ArtifactsPanel() {
     <div className="border-t">
       <div className="flex items-center gap-1.5 px-2 pt-2 text-xs font-medium">
         <Sparkles className="h-3.5 w-3.5 text-primary" /> Artefactos
-        <span className="rounded-full bg-muted px-1.5 text-2xs text-muted-foreground">
+        <span className="rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
           {visibleArtifacts.length}
         </span>
       </div>
@@ -88,12 +88,12 @@ export function ArtifactsPanel() {
                     <span className="flex items-center gap-1.5">
                       <span className="min-w-0 flex-1 truncate text-xs font-medium">{a.title}</span>
                       {rev && (
-                        <span className="shrink-0 rounded bg-primary/15 px-1 text-2xs font-semibold text-primary">
+                        <span className="shrink-0 rounded bg-primary/15 px-1 text-xs font-semibold text-primary">
                           {rev}
                         </span>
                       )}
                     </span>
-                    <span className="block truncate text-2xs text-muted-foreground">{def.label}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{def.label}</span>
                   </span>
                 </button>
                 {rev && (
@@ -135,7 +135,7 @@ export function ArtifactsPanel() {
                 <span className="w-8 shrink-0 text-xs font-semibold text-primary">v{rev.revision ?? 1}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs">{rev.title}</span>
-                  <span className="block text-2xs text-muted-foreground">
+                  <span className="block text-xs text-muted-foreground">
                     {new Date(rev.createdAt).toLocaleString()}
                     {rev.restoredFrom ? " · restaurada" : ""}
                     {i === 0 ? " · vigente" : ""}
@@ -143,7 +143,7 @@ export function ArtifactsPanel() {
                 </span>
                 <button
                   onClick={() => setSelected(rev)}
-                  className="shrink-0 rounded-md px-2 py-1 text-2xs hover:bg-muted"
+                  className="shrink-0 rounded-md px-2 py-1 text-xs hover:bg-muted"
                   title="Ver esta versión"
                 >
                   Ver
@@ -154,7 +154,7 @@ export function ArtifactsPanel() {
                       restoreArtifactRevision(rev.id);
                       setHistoryFor(null);
                     }}
-                    className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-2xs text-primary hover:bg-muted"
+                    className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-primary hover:bg-muted"
                     title="Restaurar: crea una versión nueva con este contenido"
                   >
                     <RotateCcw className="h-3 w-3" /> Restaurar
@@ -164,7 +164,7 @@ export function ArtifactsPanel() {
             ))}
           </ul>
           <div className="flex items-center justify-between gap-2 border-t px-4 py-2.5">
-            <span className="text-2xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               El histórico no se sobrescribe: restaurar crea una versión nueva.
             </span>
             <button
@@ -173,7 +173,7 @@ export function ArtifactsPanel() {
                 if (vigente) setPurging(vigente);
                 setHistoryFor(null);
               }}
-              className="shrink-0 rounded-md px-2 py-1 text-2xs text-destructive hover:bg-destructive/10"
+              className="shrink-0 rounded-md px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
             >
               Eliminar definitivamente
             </button>

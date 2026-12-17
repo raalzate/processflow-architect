@@ -61,6 +61,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Markdown } from "./Markdown";
+import { ContextChips, ContextPicker, IconoDeContexto } from "./ContextPicker";
+import { useReference } from "@/context/ReferenceContext";
 import { ArtifactViewerDialog } from "./ArtifactViewerDialog";
 import {
   abrirAlTerminar,
@@ -89,6 +91,9 @@ function fileToDataUrl(file: File): Promise<string> {
     r.readAsDataURL(file);
   });
 }
+
+// Tamaños de letra del chat: `text-sm` para lo que se lee (mensajes, preguntas,
+// planes) y `text-xs` para lo secundario (etiquetas, botones, ayudas). Nada más.
 
 // La bienvenida y los ejemplos ya NO viven acá: son del PERFIL del agente
 // (`agent-profiles.ts`). Con dos agentes en el mismo panel, tenerlos cableados
@@ -156,13 +161,13 @@ function RunPauseCard({
             se aprobaba a ciegas (#613). */}
         {resumen && (
           <div className="mt-1.5 space-y-0.5">
-            <p className="text-xs">{resumen.que}</p>
-            <p className="text-2xs text-muted-foreground">{resumen.efecto}</p>
+            <p className="text-sm">{resumen.que}</p>
+            <p className="text-xs text-muted-foreground">{resumen.efecto}</p>
           </div>
         )}
         <ul className="mt-1.5 space-y-1">
           {pause.sections.map((sec, i) => (
-            <li key={i} className="text-xs">
+            <li key={i} className="text-sm">
               <span className="font-medium">{sec.title}</span>
               {sec.sources.length ? (
                 <span className="text-muted-foreground"> ← {sec.sources.join(", ")}</span>
@@ -172,7 +177,7 @@ function RunPauseCard({
         </ul>
         {/* La cobertura, ANTES de aprobar: un plan monofuente sobre un proyecto de
             ocho vistas se ve acá, no cuando el artefacto ya está en el lienzo. */}
-        <div className="mt-1.5 space-y-1 text-2xs text-muted-foreground">
+        <div className="mt-1.5 space-y-1 text-xs text-muted-foreground">
           <p>
             <span className="text-foreground/80">Vistas que abrió:</span>{" "}
             {leidas.length ? leidas.join(", ") : "ninguna todavía"}.
@@ -198,7 +203,7 @@ function RunPauseCard({
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
               placeholder="Qué cambiar del plan (no vuelve a leer lo que ya leyó)"
-              className="min-h-[56px] text-xs"
+              className="min-h-[56px] text-sm"
             />
             <div className="flex gap-1.5">
               <Button
@@ -236,9 +241,9 @@ function RunPauseCard({
       <div className="flex items-center gap-1.5 text-xs font-semibold">
         <HelpCircle className="h-3.5 w-3.5 text-warning" /> Decidí para seguir
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">{pause.text}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{pause.text}</p>
       {/* Por qué pregunta y qué pasa con «No sé» (#613). */}
-      <p className="mt-1 text-2xs text-muted-foreground">{porQueDeLaPregunta(pause)}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{porQueDeLaPregunta(pause)}</p>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {pause.options.map((op) => (
           <Button
@@ -291,7 +296,7 @@ function WindowOfferCard({
       <div className="flex items-center gap-1.5 text-xs font-semibold">
         <Gauge className="h-3.5 w-3.5 text-warning-foreground" /> Ventana del modelo
       </div>
-      <p className="mt-1 text-2xs text-muted-foreground">
+      <p className="mt-1 text-xs text-muted-foreground">
         {oferta
           ? "El agente se quedó sin contexto a mitad de camino. Puedo ampliarla y repetir el pedido."
           : "La ventana ya está al máximo: probá con menos vistas en el pedido o un modelo más grande."}
@@ -429,6 +434,7 @@ export function AgentChatPanel() {
   const perfil = getAgentProfile(agentId);
   const router = useRouter();
   const { views, injectedViews, injectedViewIds, toggleInject } = useViews();
+  const { opciones: contexto, llamados, alternarLlamado } = useReference();
 
   // Cronómetro de la corrida: arranca cuando el agente se pone a trabajar y se
   // reinicia en cada turno nuevo.
@@ -473,7 +479,7 @@ export function AgentChatPanel() {
   // tuviera un verbo de generación: «Identifica riesgos y restricciones» sólo
   // conversaba y nunca ponía nada en el lienzo.
   const [requestedKind, setRequestedKind] = useState<string | null>(null);
-  // Menú de mención "@" para incluir vistas como contexto.
+  // Menú de mención "@": llama a una vista o a algo del contexto de referencia.
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const MENTION_RE = /(^|\s)@([\p{L}\d_-]*)$/u;
   const injectableViews = views.filter((v) => v.kind === "graph");
@@ -482,16 +488,28 @@ export function AgentChatPanel() {
       ? []
       : injectableViews.filter((v) => v.name.toLowerCase().includes(mentionQuery.toLowerCase()));
 
+  const contextMatches =
+    mentionQuery === null
+      ? []
+      : contexto.filter((c) => c.nombre.toLowerCase().includes(mentionQuery.toLowerCase()));
+
   const onInputChange = (value: string) => {
     setInput(value);
     const m = value.match(MENTION_RE);
     setMentionQuery(m ? m[2] : null);
   };
 
-  const applyMention = (viewId: string) => {
-    if (!injectedViewIds.includes(viewId)) toggleInject(viewId);
+  const cerrarMencion = () => {
     setInput((prev) => prev.replace(MENTION_RE, "$1"));
     setMentionQuery(null);
+  };
+  const applyMention = (viewId: string) => {
+    if (!injectedViewIds.includes(viewId)) toggleInject(viewId);
+    cerrarMencion();
+  };
+  const llamarContexto = (id: string) => {
+    if (!llamados.includes(id)) alternarLlamado(id);
+    cerrarMencion();
   };
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -602,7 +620,7 @@ export function AgentChatPanel() {
       {/* Mensajes */}
       <div ref={scrollRef} className="min-w-0 flex-1 space-y-3 overflow-y-auto px-1 py-2">
         {messages.length === 0 && (
-          <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+          <div className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
             <div className="mb-2 flex items-center gap-2 font-medium text-foreground">
               {perfil.escribe ? (
                 <Hammer className="h-4 w-4 text-warning" />
@@ -617,7 +635,7 @@ export function AgentChatPanel() {
                 <button
                   key={s}
                   onClick={() => setInput(s)}
-                  className="rounded-full border px-2 py-1 text-2xs hover:bg-muted"
+                  className="rounded-full border px-2 py-1 text-xs hover:bg-muted"
                 >
                   {s}
                 </button>
@@ -679,7 +697,7 @@ export function AgentChatPanel() {
                   {m.attachments.map((a) => (
                     <span
                       key={a.name}
-                      className="flex max-w-[160px] items-center gap-1 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-2xs"
+                      className="flex max-w-[160px] items-center gap-1 rounded-md bg-primary-foreground/15 px-1.5 py-0.5 text-xs"
                     >
                       <FileText className="h-2.5 w-2.5 shrink-0" />
                       <span className="truncate">{a.name}</span>
@@ -714,7 +732,7 @@ export function AgentChatPanel() {
                       </>
                     )}
                   </div>
-                  <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">
                     {m.builderQuestion.texto}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -809,12 +827,12 @@ export function AgentChatPanel() {
       {/* Chips de contexto inyectado */}
       {contextArtifacts.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 border-t px-1 py-2">
-          <span className="text-2xs text-muted-foreground">Contexto:</span>
+          <span className="text-xs text-muted-foreground">Contexto:</span>
           {contextArtifacts.map((a) => {
             const def = getDefinition(a.kind);
             const Icon = iconForArtifact(a);
             return (
-              <Badge key={a.id} variant="outline" className="gap-1 text-2xs">
+              <Badge key={a.id} variant="outline" className="gap-1 text-xs">
                 <Icon className="h-3 w-3 text-primary" />
                 {def.label}
                 {a.revision && a.revision > 1 && (
@@ -828,7 +846,7 @@ export function AgentChatPanel() {
           })}
           <button
             onClick={clearContextArtifacts}
-            className="ml-1 text-2xs text-muted-foreground hover:text-foreground"
+            className="ml-1 text-xs text-muted-foreground hover:text-foreground"
           >
             limpiar
           </button>
@@ -838,11 +856,11 @@ export function AgentChatPanel() {
       {/* Vistas inyectadas como contexto */}
       {injectedViews.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 border-t px-1 py-2">
-          <span className="flex items-center gap-1 text-2xs text-muted-foreground">
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <Pin className="h-3 w-3 fill-primary text-primary" /> Vistas:
           </span>
           {injectedViews.map((v) => (
-            <Badge key={v.id} variant="outline" className="gap-1 text-2xs">
+            <Badge key={v.id} variant="outline" className="gap-1 text-xs">
               {v.name}
               <button onClick={() => toggleInject(v.id)} title="Quitar del contexto">
                 <X className="h-3 w-3" />
@@ -852,12 +870,14 @@ export function AgentChatPanel() {
         </div>
       )}
 
+      <ContextChips llamados={llamados} onAlternar={alternarLlamado} disabled={busy} />
+
       {/* Documentos adjuntos */}
       {attachments.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 border-t px-1 py-2">
-          <span className="text-2xs text-muted-foreground">Adjuntos:</span>
+          <span className="text-xs text-muted-foreground">Adjuntos:</span>
           {attachments.map((d) => (
-            <Badge key={d.name} variant="secondary" className="max-w-[180px] gap-1 text-2xs">
+            <Badge key={d.name} variant="secondary" className="max-w-[180px] gap-1 text-xs">
               <FileText className="h-3 w-3 shrink-0" />
               <span className="truncate">{d.name}</span>
               <button onClick={() => removeAttachment(d.name)} title="Quitar">
@@ -884,7 +904,7 @@ export function AgentChatPanel() {
             <div className="flex flex-wrap items-center gap-1 px-2 pt-2">
               <Badge
                 variant="outline"
-                className="gap-1 border-primary/50 bg-primary/10 text-2xs text-primary"
+                className="gap-1 border-primary/50 bg-primary/10 text-xs text-primary"
               >
                 {React.createElement(iconForArtifactKind(requestedKind), {
                   className: "h-3 w-3",
@@ -898,7 +918,7 @@ export function AgentChatPanel() {
                   <X className="h-3 w-3" />
                 </button>
               </Badge>
-              <span className="text-2xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 el texto es opcional: son instrucciones extra
               </span>
             </div>
@@ -909,9 +929,11 @@ export function AgentChatPanel() {
                 value={input}
                 onChange={(e) => onInputChange(e.target.value)}
                 onKeyDown={(e) => {
-                  if (mentionQuery !== null && mentionMatches.length && (e.key === "Enter" || e.key === "Tab")) {
+                  const hayMencion = contextMatches.length > 0 || mentionMatches.length > 0;
+                  if (mentionQuery !== null && hayMencion && (e.key === "Enter" || e.key === "Tab")) {
                     e.preventDefault();
-                    applyMention(mentionMatches[0].id);
+                    if (contextMatches.length) llamarContexto(contextMatches[0].id);
+                    else applyMention(mentionMatches[0].id);
                     return;
                   }
                   if (mentionQuery !== null && e.key === "Escape") {
@@ -926,21 +948,40 @@ export function AgentChatPanel() {
                 placeholder={
                   perfil.escribe
                     ? `Pedile que construya: «${perfil.bienvenida.ejemplos[0]}»`
-                    : "Pregunta, conversa o pide que diseñe/analice…  (@ para incluir una vista · + para pedir un artefacto)"
+                    : "Pregunta o pide un análisis… (@ contexto o vista · + artefacto)"
                 }
                 className="min-h-[52px] max-h-36 w-full resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none outline-hidden focus-visible:outline-hidden focus-visible:ring-0 focus-visible:ring-offset-0"
                 disabled={busy}
               />
             </PopoverAnchor>
             <PopoverContent
-              aria-label="Incluir vista en el contexto"
+              aria-label="Usar en este pedido"
               side="top"
               align="start"
-              className="w-64 p-1"
+              className="max-h-72 w-64 overflow-y-auto p-1"
               onOpenAutoFocus={e => e.preventDefault()}
               onCloseAutoFocus={e => e.preventDefault()}
             >
-              <div className="px-2 py-1 text-2xs text-muted-foreground">Incluir vista en el contexto</div>
+              {contextMatches.length > 0 && (
+                <div className="px-2 py-1 text-xs text-muted-foreground">Contexto de referencia</div>
+              )}
+              {contextMatches.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={c.tipo === "texto" ? c.nombre : c.id}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    llamarContexto(c.id);
+                  }}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                >
+                  <IconoDeContexto tipo={c.tipo} />
+                  <span className="truncate">{c.nombre}</span>
+                  {llamados.includes(c.id) && <span className="ml-auto text-xs text-primary">incluido</span>}
+                </button>
+              ))}
+              <div className="px-2 py-1 text-xs text-muted-foreground">Vistas</div>
               {mentionMatches.length === 0 ? (
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">Sin vistas que coincidan.</div>
               ) : (
@@ -953,14 +994,14 @@ export function AgentChatPanel() {
                         e.preventDefault();
                         applyMention(v.id);
                       }}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
                     >
                       <span className="flex items-center gap-1.5 truncate">
                         <AtSign className="h-3 w-3 text-primary" />
                         {v.name}
-                        <span className="text-2xs text-muted-foreground">· {v.kind}</span>
+                        <span className="text-xs text-muted-foreground">· {v.kind}</span>
                       </span>
-                      {already && <span className="text-2xs text-primary">incluida</span>}
+                      {already && <span className="text-xs text-primary">incluida</span>}
                     </button>
                   );
                 })
@@ -1016,6 +1057,8 @@ export function AgentChatPanel() {
               icon={<Paperclip className="h-4 w-4" />}
             />
 
+            <ContextPicker llamados={llamados} onAlternar={alternarLlamado} disabled={busy} />
+
             <IconAction
               className="ml-auto h-8 w-8 rounded-full"
               onClick={submit}
@@ -1027,7 +1070,7 @@ export function AgentChatPanel() {
         </div>
 
         <div className="mt-1 flex items-center justify-between px-1">
-          <span className="text-2xs text-muted-foreground">Enter para enviar · Shift+Enter salto de línea</span>
+          <span className="text-xs text-muted-foreground">Enter para enviar · Shift+Enter salto de línea</span>
           {messages.length > 0 && (
             <IconAction
               variant="ghost"

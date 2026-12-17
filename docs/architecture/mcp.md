@@ -274,14 +274,18 @@ conversación se identifica por el id de la caja, sobrevive al cambio de tab (`f
 corrida vieja no escribe en la caja nueva. En Windows sólo se busca `claude.exe`, nunca un
 `.cmd` (exigiría shell).
 
-**Carpetas de contexto (#460).** El botón «Adjuntar carpeta» del chat abre el selector nativo
-(IPC `agent-cli-pick-dir`); la carpeta queda como etiqueta y se recuerda. Claude Code la recibe
+**Contexto de referencia (#460).** Carpetas y archivos se eligen con el selector nativo (IPC
+`context-pick`) y quedan por proyecto, en esta máquina (`src/lib/context-resources.ts`). Es
+selectivo: ni el agente principal ni el de la ficha reciben nada hasta que el humano lo llama con
+`@` o desde el botón de contexto. Una carpeta llamada con un CLI se le da a leer: Claude Code la recibe
 con `--add-dir` y sólo `Read`/`Glob`/`Grep` además del MCP; `Bash`, `Write`, `Edit` y
 `NotebookEdit` van en `--disallowedTools`. El main verifica que cada ruta sea un directorio
 existente antes de lanzar (`carpetasValidas` descarta relativas y las que parecen flags).
 Verificado en vivo: buscó con `Grep`, leyó con `Read`, citó el archivo, y no pudo escribir.
 Codex usa la primera carpeta como `-C` con `--sandbox read-only` (sin verificar). La IA de la app
-no tiene herramientas para leer carpetas: el chat lo avisa.
+no tiene herramientas: el main lee la carpeta (`context-read`, `main/services/context-files.ts`) y
+le pasa el índice y los archivos que tienen que ver con el pedido, con tope; nunca los que guardan
+claves. Los archivos sueltos van siempre como texto en el mensaje.
 
 **Endurecimiento (#462).** Todo verificado en vivo con Claude Code 2.1.294 contra la app:
 

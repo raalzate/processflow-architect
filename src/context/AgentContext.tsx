@@ -48,7 +48,7 @@ import { turnosPrevios } from "@/lib/ai/builder-intent";
 import type { BuilderRunState } from "@/lib/ai/builder-run";
 import { loadAiSettings, modelFor } from "@/lib/ai/remote-settings";
 import { motorAnalista } from "@/lib/ai/analyst-engine";
-import { leerRutaBase } from "@/lib/source-base";
+import { rutaBaseLlamada, TOPE_CONTEXTO, TOPE_CONTEXTO_LOCAL } from "@/lib/context-resources";
 import { safeGraphToToon } from "@/lib/ai/graph-toon";
 import { extractDocumentText } from "@/lib/ai/document-extract";
 import type { DocumentoDeContexto } from "@/lib/ai/builder-documentos";
@@ -252,9 +252,9 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [contextArtifactIds, setContextArtifactIds] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<AgentDocument[]>([]);
-  // Contexto de referencia del proyecto: el Constructor lo lee al construir (#822).
-  const { docs: referenciaDocs } = useReference();
-  // Adjuntos ya leídos de cada corrida del Constructor, por id del mensaje del
+  // Contexto de referencia: selectivo, se lee sólo lo que el humano llamó.
+  const { llamados, limpiarLlamados, leerLlamados, rutaBase } = useReference();
+  // Adjuntos y contexto llamado ya leídos de cada corrida del Constructor, por id del mensaje del
   // agente: si la corrida se pausa en una pregunta, al retomarla siguen ahí.
   const adjuntosDeCorrida = useRef(new Map<string, DocumentoDeContexto[]>());
   // Qué agente atiende el chat. Vive por proyecto: el permiso de escribir no se
@@ -522,8 +522,9 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   const clearChat = useCallback(() => {
     setMessages([]);
     setAttachments([]);
+    limpiarLlamados();
     releaseLitertContext();
-  }, []);
+  }, [limpiarLlamados]);
 
   /** Vistas tal como las conoce el MCP para resolver una acción sobre el proyecto. */
   const vistasConocidas = useMemo(
@@ -566,14 +567,11 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         mode: ajustes.mode,
         provider: ajustes.provider,
         model: modelFor(ajustes, ajustes.provider),
-        // Dónde abrir las fuentes que citan las cajas (#670).
-        sourceBase: leerRutaBase(window.localStorage, currentFileId),
-        // Lo que el humano le dio para leer (#822): los adjuntos de ESTE pedido y
-        // el contexto de referencia del proyecto. Antes no le llegaba ninguno.
-        documentos: [
-          ...(adjuntosDeCorrida.current.get(assistantId) ?? []),
-          ...referenciaDocs.map((d) => ({ name: d.name, text: d.text, origen: "referencia" as const })),
-        ],
+        // Dónde viven las fuentes que citan las cajas (#670), si llamó a esa carpeta.
+        sourceBase: rutaBaseLlamada(rutaBase, llamados),
+        // Lo que el humano le dio para leer en ESTE pedido (#822): los adjuntos y
+        // lo que llamó del contexto de referencia.
+        documentos: adjuntosDeCorrida.current.get(assistantId) ?? [],
         onStep: (step: any) =>
           setMessages((prev) =>
             prev.map((m) =>
@@ -610,7 +608,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       // El lienzo pudo cambiar (export_as_view, delete_view): las vistas las
       // refresca el puente MCP del renderer, igual que con un cliente externo.
     },
-    [vistasConocidas, activeView, graphData, referenciaDocs]
+    [vistasConocidas, activeView, graphData, rutaBase, llamados]
   );
 
   /** La elección del humano: retoma la corrida guardada en el mensaje. */
@@ -694,6 +692,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
             const text = await extractDocumentText(d);
             if (text.trim()) leidos.push({ name: d.name, text, origen: "adjunto" });
           }
+          leidos.push(...(await leerLlamados(llamados, trimmed, TOPE_CONTEXTO)));
           if (leidos.length) adjuntosDeCorrida.current.set(assistantId, leidos);
           await correrConstructor(trimmed, assistantId, undefined, turnosPrevios(messages));
         } catch (e: any) {
@@ -765,6 +764,10 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
           const text = await extractDocumentText(d);
           if (text.trim()) documents.push({ name: d.name, text });
         }
+        const motor = motorAnalista(loadAiSettings());
+        // Sin CLI razona el modelo local: su ventana no aguanta el tope grande.
+        const referencia = await leerLlamados(llamados, trimmed, motor ? TOPE_CONTEXTO : TOPE_CONTEXTO_LOCAL);
+        documents.push(...referencia.map(({ name, text }) => ({ name: `${name} (referencia: sólo complementa)`, text })));
 
         // Placeholder del assistant: se inserta vacío ANTES de generar para poder
         // ir volcando el texto en vivo (streaming) a medida que el modelo escribe.
@@ -778,7 +781,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         const data = await runLitertAgent({
           modelFile: getSelectedLitertModelFile(),
           // Feature 030: en modo «Arnés» razona el CLI del usuario; si no, el motor local.
-          motor: motorAnalista(loadAiSettings()),
+          motor,
           message: trimmed,
           // Pedido explícito del menú «+»: el agente genera ese kind sí o sí.
           requestedKind,
@@ -918,6 +921,8 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       // selector decía «Constructor» y contestaba el analista (closure viejo).
       agentId,
       correrConstructor,
+      llamados,
+      leerLlamados,
     ]
   );
 

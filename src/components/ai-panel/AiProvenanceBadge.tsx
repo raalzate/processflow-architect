@@ -63,7 +63,7 @@ export function AiProvenanceBadge({
     <span
       title={engine.detail}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-2xs font-medium",
+        "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs font-medium",
         !engine.available
           ? "border-warning-border bg-warning-surface text-warning-foreground"
           : engine.isLocal

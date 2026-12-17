@@ -106,6 +106,8 @@ describe("capacidadesDe", () => {
       onKokoroProgress: vi.fn(),
       windowMenuPopup: vi.fn(),
       brandFetchSite: vi.fn(),
+      contextPick: vi.fn(),
+      contextRead: vi.fn(),
     };
     expect(Object.values(capacidadesDe(todo)).every(Boolean)).toBe(true);
   });
@@ -116,6 +118,8 @@ describe("capacidadesDe", () => {
     expect(capacidadesDe({ mcpPlaygroundCall: vi.fn() }).mcpPlayground).toBe(false);
     // La pestaña «Agente» lanza y consulta; un host que sólo genera texto no la sostiene.
     expect(capacidadesDe({ agentCliSend: vi.fn() }).chatCli).toBe(false);
+    // Elegir sin poder leer dejaría una carpeta que ningún agente abre.
+    expect(capacidadesDe({ contextPick: vi.fn() }).contextoLocal).toBe(false);
     // La voz consulta, baja y escucha el progreso: con sólo el estado no se puede bajar.
     expect(capacidadesDe({ kokoroStatus: vi.fn() }).vozLocal).toBe(false);
   });

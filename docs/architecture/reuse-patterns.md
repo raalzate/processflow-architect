@@ -42,6 +42,7 @@ marcadas con 🔒; el resto es criterio.
 | Exportar el conocimiento (JSON-LD / Turtle) | `exportarConocimiento` en `src/lib/ontology/exportar.ts` (sobre `rdf.ts`, `jsonld.ts` y `turtle.ts`) | serializar RDF a mano en un componente |
 | Comparar el conocimiento de dos versiones | `diffConocimiento`/`conocimientoDeTablero`/`resumirDiff` en `src/lib/ontology/diff.ts` | guardar snapshots del proyecto (el historial se deriva, R-09) |
 | Sumar al lienzo lo que llega de un `DiagramModel` | `fusionarEnLienzo` en `src/lib/canvas-merge.ts` (empareja por id, no mueve lo existente) | mezclar los `Map` de nodos y flechas en el componente |
+| Darle a un agente carpetas, archivos o textos del humano | `useReference()` (`leerLlamados`) + `ContextPicker`/`ContextChips`, sobre `src/lib/context-resources.ts` y `main/services/context-files.ts`; siempre selectivo | otro selector de archivos, una ruta escrita a mano o inyectar el contexto sin que lo llamen |
 | Componentes de UI base | `src/components/ui/` (shadcn) | escribir un botón/diálogo desde cero |
 
 ## Cómo se agrega una fila
