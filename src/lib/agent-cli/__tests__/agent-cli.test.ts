@@ -418,17 +418,6 @@ describe("carpetas adjuntas", () => {
   });
 });
 
-import { nombreCarpeta } from "../engine";
-
-describe("nombreCarpeta", () => {
-  it("muestra la última parte de la ruta, en macOS/Linux y en Windows", () => {
-    expect(nombreCarpeta("/Users/u/proyectos/pagos-svc")).toBe("pagos-svc");
-    expect(nombreCarpeta("/Users/u/docs/")).toBe("docs");
-    expect(nombreCarpeta("C:\\proy\\api")).toBe("api");
-    expect(nombreCarpeta("/")).toBe("/");
-  });
-});
-
 // #461: bloqueantes de la validación previa a la entrega.
 import { chatMcpAllowlist, CHAT_MCP_TOOLS } from "../args";
 import { validarGenerate, validarLaunch } from "../validate";

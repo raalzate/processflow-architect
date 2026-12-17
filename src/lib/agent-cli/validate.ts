@@ -54,7 +54,7 @@ export function validarLaunch(
     if (ajena) {
       return {
         ok: false,
-        error: `La carpeta «${ajena}» no se eligió con «Adjuntar carpeta». Quitala y volvé a adjuntarla desde el botón.`,
+        error: `La carpeta «${ajena}» no se eligió desde el selector de la app. Quitala del contexto y volvé a agregarla.`,
       };
     }
   }

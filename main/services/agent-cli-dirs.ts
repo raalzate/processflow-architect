@@ -1,10 +1,10 @@
 /**
- * @fileOverview Registro de carpetas elegidas con el selector nativo (proceso main). #462.
+ * @fileOverview Registro de carpetas y archivos elegidos con el selector nativo (proceso main). #462.
  *
  * El chat manda por IPC las carpetas adjuntas, y antes se aceptaba cualquier
  * ruta absoluta: un renderer comprometido, o un `localStorage` manipulado, podía
  * adjuntar `/` o `~` y darle al agente acceso de lectura a todo el disco. Ahora
- * sólo valen las que salieron del diálogo del sistema (`agent-cli-pick-dir`),
+ * sólo valen las que salieron del diálogo del sistema (`context-pick`),
  * que el main anota acá. Se guardan en disco porque el chat las recuerda entre
  * sesiones: sin persistir, al reiniciar la app todas quedarían «no elegidas».
  */

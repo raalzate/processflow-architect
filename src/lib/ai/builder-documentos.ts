@@ -45,7 +45,10 @@ export function seccionDeDocumentos(
   });
 
   return [
-    "DOCUMENTOS DEL HUMANO (fuente principal: basate en lo que dicen; lo que no esté ahí no lo inventes):",
+    // Un adjunto es la fuente del pedido; el contexto llamado sólo lo complementa.
+    utiles[0].origen === "adjunto"
+      ? "DOCUMENTOS DEL HUMANO (fuente principal: basate en lo que dicen; lo que no esté ahí no lo inventes):"
+      : "CONTEXTO DE REFERENCIA (complementa el pedido, no lo reemplaza: usá sólo lo que venga al caso):",
     ...bloques,
   ].join("\n\n");
 }

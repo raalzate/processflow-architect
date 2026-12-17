@@ -136,7 +136,7 @@ describe("validación más estricta del IPC", () => {
     expect(validarLaunch({ ...ok, dirs: ["/Users/u/repo"] }, permitidas).ok).toBe(true);
     const r = validarLaunch({ ...ok, dirs: ["/Users/u/repo", "/"] }, permitidas);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatch(/«\/».*Adjuntar carpeta/);
+    if (!r.ok) expect(r.error).toMatch(/«\/».*selector de la app/);
   });
 });
 

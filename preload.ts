@@ -47,7 +47,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     input: any
   ): Promise<{ ok: true; text: string; costUsd?: number } | { ok: false; error: string; costUsd?: number }> =>
     ipcRenderer.invoke('agent-cli-generate', input),
-  agentCliPickDir: (): Promise<string | null> => ipcRenderer.invoke('agent-cli-pick-dir'),
+  contextPick: (tipo: string): Promise<any[]> => ipcRenderer.invoke('context-pick', tipo),
+  contextRead: (rutas: string[], pedido: string, tope: number): Promise<any> =>
+    ipcRenderer.invoke('context-read', rutas, pedido, tope),
   onAgentCliEvent: (handler: (payload: { runId: string; event: any }) => void) => {
     const listener = (_e: any, payload: any) => handler(payload);
     ipcRenderer.on('agent-cli-event', listener);

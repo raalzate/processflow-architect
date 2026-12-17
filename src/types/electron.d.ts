@@ -9,6 +9,7 @@ export interface LitertModelStatus {
   sizeBytes: number;
 }
 
+import type { LecturaContexto, RecursoContexto } from "@/lib/context-resources";
 import type { AppState } from "@/lib/mcp/app-state";
 import type { EstadoUpdate } from "@/lib/update-check";
 import type { CapturaVista } from "@/lib/mcp/view-image";
@@ -86,8 +87,10 @@ export interface ElectronAPI {
   agentCliGenerate: (
     input: GenerateInput
   ) => Promise<{ ok: true; text: string; costUsd?: number } | { ok: false; error: string; costUsd?: number }>;
-  /** Selector nativo de carpetas para adjuntar contexto al chat (#460). null = canceló. */
-  agentCliPickDir: () => Promise<string | null>;
+  /** Selector nativo de carpetas o archivos para el contexto de referencia. Vacío = canceló. */
+  contextPick: (tipo: RecursoContexto["tipo"]) => Promise<RecursoContexto[]>;
+  /** Lee lo que el humano llamó; de una carpeta, lo que tiene que ver con el pedido. */
+  contextRead: (rutas: string[], pedido: string, tope: number) => Promise<LecturaContexto>;
   onAgentCliEvent: (handler: (payload: { runId: string; event: ChatEvent }) => void) => () => void;
 
   // Servidor MCP embebido (HTTP, opt-in): Claude Code/Codex se conectan a la app.

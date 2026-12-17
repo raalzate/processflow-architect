@@ -18,13 +18,17 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Folder, FolderPlus, Loader2, Send, Square, Trash2, Wrench, X } from "lucide-react";
+import { ChevronDown, Loader2, Send, Square, Trash2, Wrench } from "lucide-react";
 import { IconAction } from "@/components/ui/icon-action";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/components/ai-panel/Markdown";
 import { AiProvenanceBadge } from "@/components/ai-panel/AiProvenanceBadge";
+import { ContextChips, ContextPicker } from "@/components/ai-panel/ContextPicker";
+import { useReference } from "@/context/ReferenceContext";
+import { abreMencion, rutaBaseLlamada, TOPE_CONTEXTO } from "@/lib/context-resources";
+import { seccionDeDocumentos } from "@/lib/ai/builder-documentos";
 import { useAi } from "@/hooks/useAi";
 import { loadAiSettings } from "@/lib/ai/remote-settings";
 import { elementChatTask } from "@/lib/ai/tasks";
@@ -37,7 +41,6 @@ import {
   engineLabel,
   esCli,
   fallbackNotice,
-  nombreCarpeta,
   resolveChatEngine,
   type ChatEngine,
 } from "@/lib/agent-cli/engine";
@@ -51,17 +54,11 @@ import { hostBridge } from "@/lib/host-bridge";
 const CLI_CHOICE_KEY = "agent_cli_choice";
 /** Modelo elegido para el CLI (#643): se recuerda entre fichas y sesiones. */
 const CLI_MODEL_KEY = "agent_cli_model";
-/** Carpetas de contexto adjuntas (#460): se recuerdan entre fichas y sesiones. */
-const CLI_DIRS_KEY = "agent_cli_dirs";
-
-function leerCarpetas(): string[] {
-  try {
-    const v = JSON.parse(window.localStorage.getItem(CLI_DIRS_KEY) || "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
+/**
+ * Tope del contexto con el modelo LOCAL: `elementChatTask` acepta 6.000
+ * caracteres en total y la ficha con la conversación también ocupan.
+ */
+const TOPE_FICHA_LOCAL = 3_500;
 
 // El hilo y cómo lo cambia cada evento viven en `chat-state.ts` (puro, con test: #462).
 type Msg = ChatMsg;
@@ -87,8 +84,6 @@ export interface AgentCliChatProps {
   notation?: string;
   /** Campo «Fuente» de la caja (#636). */
   fuente?: string;
-  /** Ruta base de las fuentes del proyecto en esta máquina (#670). */
-  rutaBase?: string;
 }
 
 const api = hostBridge;
@@ -111,7 +106,7 @@ function ToolLine({ t }: { t: ToolCall }) {
         <ChevronDown className={cn("ml-auto h-3 w-3 transition-transform", open && "rotate-180", t.result === undefined && "ml-1")} />
       </button>
       {open && (
-        <pre className="max-h-48 overflow-auto whitespace-pre-wrap border-t px-2 py-1 text-2xs text-muted-foreground">
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap border-t px-2 py-1 text-xs text-muted-foreground">
           {JSON.stringify(t.input ?? {}, null, 1)}
           {t.result !== undefined ? `\n→ ${t.result.slice(0, 2000)}` : ""}
         </pre>
@@ -131,7 +126,16 @@ export function AgentCliChat(props: AgentCliChatProps) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [dirs, setDirs] = useState<string[]>([]);
+  // Contexto de referencia llamado en ESTA conversación: selectivo, como en el
+  // agente principal, pero cada chat llama lo suyo.
+  const { opciones: contexto, rutaBase, leerLlamados } = useReference();
+  const [llamados, setLlamados] = useState<string[]>([]);
+  const [menuContexto, setMenuContexto] = useState(false);
+  const alternarLlamado = (id: string) =>
+    setLlamados((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  /** Archivos y textos ya enviados a la sesión del CLI, que los recuerda: no se repiten. */
+  const enviadosRef = useRef(new Set<string>());
+  const dirs = contexto.filter((c) => c.tipo === "carpeta" && llamados.includes(c.id)).map((c) => c.id);
   // "" = el modelo que el usuario tenga configurado en el CLI (no se manda --model).
   const [modelo, setModelo] = useState("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -148,7 +152,6 @@ export function AgentCliChat(props: AgentCliChatProps) {
     } catch {
       /* sin localStorage: la IA de la app por defecto */
     }
-    setDirs(leerCarpetas());
     // Qué CLI hay ya lo publicó la app al arrancar (`AppContent`): se reusa. Con
     // el chat siempre montado (#461), preguntarlo acá lanzaba `claude --version`
     // y `codex --version` en CADA ficha abierta. Sólo si todavía no se publicó se
@@ -187,7 +190,9 @@ export function AgentCliChat(props: AgentCliChatProps) {
     runIdRef.current = null;
     convRef.current += 1;
     sessionRef.current = undefined;
+    enviadosRef.current.clear();
     setMessages([]);
+    setLlamados([]);
     setBusy(false);
   }, [electron]);
 
@@ -208,6 +213,7 @@ export function AgentCliChat(props: AgentCliChatProps) {
     if (busy) nuevaConversacion();
     setElegido(e);
     sessionRef.current = undefined;
+    enviadosRef.current.clear();
     try {
       window.localStorage.setItem(CLI_CHOICE_KEY, e);
     } catch {
@@ -222,21 +228,6 @@ export function AgentCliChat(props: AgentCliChatProps) {
     } catch {
       /* sin localStorage vale para esta sesión */
     }
-  };
-
-  const guardarCarpetas = (siguiente: string[]) => {
-    setDirs(siguiente);
-    try {
-      window.localStorage.setItem(CLI_DIRS_KEY, JSON.stringify(siguiente));
-    } catch {
-      /* sin localStorage valen para esta sesión */
-    }
-  };
-
-  /** Selector nativo de carpetas (#460): nunca se escribe una ruta a mano. */
-  const adjuntarCarpeta = async () => {
-    const ruta = await electron?.agentCliPickDir?.();
-    if (ruta && !dirs.includes(ruta)) guardarCarpetas([...dirs, ruta]);
   };
 
   /** Servidor MCP activo (lo enciende si hace falta) y su URL. */
@@ -280,12 +271,17 @@ export function AgentCliChat(props: AgentCliChatProps) {
     });
     try {
       const url = await mcpUrl();
+      // Las carpetas las abre el propio CLI con sus herramientas de lectura; un
+      // archivo suelto va en el mensaje, porque darle acceso sería darle su carpeta.
+      const sueltos = llamados.filter((id) => !dirs.includes(id) && !enviadosRef.current.has(id));
+      const referencia = seccionDeDocumentos(await leerLlamados(sueltos, texto, TOPE_CONTEXTO));
       // Mientras se encendía el MCP pudo cambiar la caja o cerrarse la ficha:
       // lanzar ahora sería una corrida sin dueño escribiendo en el lienzo.
       if (!vigente(gen)) return;
+      if (referencia) sueltos.forEach((id) => enviadosRef.current.add(id));
       await electron.agentCliSend(runId, {
         cli: engine,
-        prompt: texto,
+        prompt: referencia ? `${referencia}\n\nPEDIDO:\n${texto}` : texto,
         mcpUrl: url,
         systemPrompt: focusSystemPrompt({
           elementName,
@@ -294,12 +290,10 @@ export function AgentCliChat(props: AgentCliChatProps) {
           projectName,
           hasSpec,
           dirs,
-          rutaBase: props.rutaBase,
+          rutaBase: rutaBaseLlamada(rutaBase, dirs),
         }),
         sessionId: sessionRef.current,
-        // La ruta base entra como carpeta de sólo lectura: sin esto el CLI sabría
-        // dónde están las fuentes pero no podría abrirlas (#670).
-        dirs: props.rutaBase && !dirs.includes(props.rutaBase) ? [...dirs, props.rutaBase] : dirs,
+        dirs,
         // Uno guardado que ya no está en la lista (otro CLI) no viaja: el main lo rechazaría.
         ...(modelo && esModeloDe(engine, modelo) ? { model: modelo } : {}),
       });
@@ -310,6 +304,9 @@ export function AgentCliChat(props: AgentCliChatProps) {
 
   /** Un mensaje con la IA de la app (#459): una respuesta, con la ficha como contexto. */
   const enviarApp = async (texto: string, previos: Msg[], gen: number) => {
+    const local = loadAiSettings().mode === "local";
+    const documentos = await leerLlamados(llamados, `${elementName} ${texto}`, local ? TOPE_FICHA_LOCAL : TOPE_CONTEXTO);
+    if (!vigente(gen)) return;
     const respuesta = await runAi(elementChatTask, {
       nombre: elementName,
       tipo: props.elementType ?? "",
@@ -322,7 +319,8 @@ export function AgentCliChat(props: AgentCliChatProps) {
       fuente: props.fuente,
       // Sólo fuera del modo local: el modelo chico no abre archivos y la ventana
       // no le alcanza (#670).
-      rutaBase: loadAiSettings().mode === "local" ? undefined : props.rutaBase,
+      rutaBase: local ? undefined : rutaBaseLlamada(rutaBase, dirs),
+      documentos,
       historial: previos.filter((m) => m.text).map((m) => ({ role: m.role, text: m.text })),
       mensaje: texto,
     });
@@ -532,7 +530,7 @@ export function AgentCliChat(props: AgentCliChatProps) {
               )}
               {m.error && <p className="whitespace-pre-wrap text-xs text-destructive">{m.error}</p>}
               {m.meta && (m.meta.turns !== undefined || m.meta.costUsd !== undefined) && (
-                <p className="text-2xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {m.meta.turns !== undefined ? `${m.meta.turns} turno(s)` : ""}
                   {m.meta.costUsd !== undefined ? ` · US$ ${m.meta.costUsd.toFixed(3)}` : ""}
                 </p>
@@ -542,58 +540,36 @@ export function AgentCliChat(props: AgentCliChatProps) {
         ))}
       </div>
 
-      {/* Carpetas de contexto adjuntas (#460): nombre visible, ruta en el tooltip. */}
-      {dirs.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t px-3 pt-2">
-          {dirs.map((d) => (
-            <span
-              key={d}
-              title={d}
-              className="inline-flex max-w-56 items-center gap-1 rounded-full border bg-muted/50 py-0.5 pl-2 pr-0.5 text-xs"
-            >
-              <Folder className="h-3 w-3 shrink-0 text-muted-foreground" />
-              <span className="truncate">{nombreCarpeta(d)}</span>
-              <IconAction
-                type="button"
-                variant="ghost"
-                className="h-5 w-5"
-                onClick={() => guardarCarpetas(dirs.filter((x) => x !== d))}
-                disabled={busy}
-                label={`Quitar la carpeta ${nombreCarpeta(d)}`}
-                icon={<X className="h-3 w-3" />}
-              />
-            </span>
-          ))}
-          {!esCli(engine) && (
-            <span className="text-xs text-muted-foreground">
-              La IA de la app no lee carpetas: elegí un agente (Claude Code, Codex o Antigravity) para usarlas.
-            </span>
-          )}
-        </div>
-      )}
+      <div className="px-2">
+        <ContextChips llamados={llamados} onAlternar={alternarLlamado} disabled={busy} />
+      </div>
 
-      <div className={cn("flex items-end gap-2 p-3", dirs.length === 0 && "border-t")}>
-        {electron?.agentCliPickDir && (
-          <IconAction
-            type="button"
-            variant="ghost"
-            onClick={() => void adjuntarCarpeta()}
-            disabled={busy}
-            label="Adjuntar carpeta como contexto (sólo lectura)"
-            icon={<FolderPlus className="h-4 w-4" />}
-          />
-        )}
+      <div className={cn("flex items-end gap-2 p-3", llamados.length === 0 && "border-t")}>
+        <ContextPicker
+          llamados={llamados}
+          onAlternar={alternarLlamado}
+          disabled={busy}
+          open={menuContexto}
+          onOpenChange={setMenuContexto}
+          onCerrado={() => inputRef.current?.focus()}
+        />
         <Textarea
           ref={inputRef}
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            const v = e.target.value;
+            // «@» abre el contexto de referencia, igual que en el agente principal.
+            const abre = v.length > input.length && abreMencion(v);
+            setInput(abre ? v.slice(0, -1) : v);
+            if (abre) setMenuContexto(true);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void enviar();
             }
           }}
-          placeholder={listo ? `Decile a ${motor} qué hacer con «${elementName}»…` : "Buscando CLI…"}
+          placeholder={listo ? `Decile a ${motor} qué hacer con «${elementName}»… (@ para usar el contexto)` : "Buscando CLI…"}
           disabled={!listo || busy}
           className="min-h-[40px] max-h-32 resize-none text-sm"
           rows={1}

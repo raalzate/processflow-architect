@@ -658,6 +658,8 @@ export const elementChatTask: AiTask<
      * local: al motor chico no le sirve una ruta que no puede abrir.
      */
     rutaBase?: string;
+    /** Lo que el humano llamó del contexto de referencia para este mensaje. */
+    documentos?: DocumentoDeContexto[];
     historial?: { role: "user" | "assistant"; text: string }[];
     mensaje: string;
   },
@@ -683,6 +685,7 @@ export const elementChatTask: AiTask<
         ...(i.fuente?.trim() ? [`FUENTE: ${citaConRutaBase(i.fuente.trim(), i.rutaBase)}`] : []),
         ...(i.rutaBase ? [lineaRutaBase(i.rutaBase)] : []),
         `SPEC ACTUAL:\n${i.spec?.trim() || "(sin spec)"}`,
+        ...(i.documentos?.length ? ["", seccionDeDocumentos(i.documentos)] : []),
         ...(previos.length
           ? ["", "CONVERSACIÓN PREVIA:", ...previos.map((t) => `${t.role === "user" ? "HUMANO" : "VOS"}: ${t.text}`)]
           : []),

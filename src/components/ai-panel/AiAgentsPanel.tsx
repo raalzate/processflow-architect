@@ -104,7 +104,7 @@ export function AiAgentsPanel() {
                   {p.escribe ? <Hammer className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
                   {p.nombre}
                 </span>
-                <span className="text-2xs text-muted-foreground">{p.descripcion}</span>
+                <span className="text-xs text-muted-foreground">{p.descripcion}</span>
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

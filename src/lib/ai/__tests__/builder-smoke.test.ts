@@ -726,8 +726,9 @@ describe("humo: constructor en dos modos (015)", () => {
     expect(nombres.length).toBeGreaterThanOrEqual(4);
     expect(new Set(nombres).size).toBe(nombres.length);
     expect(r.reply).toContain("relación(es)");
-    // El modo elegido queda en la traza (FR-001).
-    expect(r.steps.some((s) => s.type === "decision" && s.content.includes("creativo"))).toBe(true);
+    // Por qué se armó así queda en la traza como pensamiento, sin el nombre interno del modo (FR-001).
+    expect(r.steps[0].type).toBe("thought");
+    expect(r.steps[0].content).not.toMatch(/\bModo\b/);
   });
 
   it("#822 · «según el adjunto» le pasa el adjunto y la referencia al modelo", async () => {
@@ -891,7 +892,7 @@ describe("humo: constructor en dos modos (015)", () => {
       expect(entrada.pregunta).toBe("para que dos alb?");
       expect(entrada.vista.diagrama).toContain("Controlador");
       expect(entrada.historial).toEqual(historial);
-      expect(r.steps[0]).toMatchObject({ type: "decision", content: expect.stringContaining("Modo consulta") });
+      expect(r.steps[0]).toMatchObject({ type: "thought", content: expect.not.stringContaining("Modo") });
     });
 
     it("lo que las reglas no deciden lo desempata el modelo: una idea en forma de pregunta se responde", async () => {
@@ -1030,7 +1031,7 @@ describe("humo: constructor en dos modos (015)", () => {
       expect(r.reply).toContain('Actualicé la vista "Modelo"');
       expect(r.reply).toMatch(/Agregué: .*"PostgreSQL"/);
       expect(r.reply).toMatch(/Quité: "Servicio"/);
-      expect(r.steps[0]).toMatchObject({ type: "decision", content: expect.stringContaining("Modo refinar") });
+      expect(r.steps[0]).toMatchObject({ type: "thought", content: expect.stringContaining("Corrige lo dibujado") });
       // Se aplicó directo, y lo que queda ofrecido es deshacerlo.
       expect(r.state.pregunta?.opciones.some((o) => o.accion === "deshacer")).toBe(true);
     });
@@ -1056,7 +1057,9 @@ describe("humo: constructor en dos modos (015)", () => {
       expect(r.state.pregunta?.texto ?? "").not.toMatch(/No encuentro/);
       expect(deps.refinarDiagrama).toHaveBeenCalledTimes(1);
       expect(nombres(mcp.estado.graph)).toContain("Servicio en Fargate");
-      expect(r.steps.map((s) => s.content).join("\n")).toContain("Modo refinar");
+      const traza = r.steps.map((s) => s.content).join("\n");
+      expect(traza).toContain("Se aplica como corrección sobre la vista.");
+      expect(traza).not.toMatch(/\bModo\b/);
     });
 
     it("lo que las reglas no deciden y el modelo lee como corrección, también actualiza la vista", async () => {

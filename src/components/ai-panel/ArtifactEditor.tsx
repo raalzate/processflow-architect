@@ -241,7 +241,7 @@ export function ArtifactEditor({
           onClick={() => setSearchOpen((s) => !s)}
         >
           <Search className="h-3.5 w-3.5" /> Buscar
-          <kbd className="ml-1 rounded border bg-muted px-1 text-2xs">⌘F</kbd>
+          <kbd className="ml-1 rounded border bg-muted px-1 text-xs">⌘F</kbd>
         </Button>
       </div>
 
@@ -265,7 +265,7 @@ export function ArtifactEditor({
             className="h-7 w-52 text-xs"
             aria-label="Buscar en el documento"
           />
-          <span className="min-w-16 text-2xs text-muted-foreground">
+          <span className="min-w-16 text-xs text-muted-foreground">
             {query ? (matches.length ? `${hit + 1}/${matches.length}` : "sin resultados") : ""}
           </span>
           <IconAction
@@ -285,7 +285,7 @@ export function ArtifactEditor({
           <Button
             variant={caseSensitive ? "secondary" : "ghost"}
             size="sm"
-            className="h-7 px-2 font-mono text-2xs"
+            className="h-7 px-2 font-mono text-xs"
             title="Distinguir mayúsculas"
             onClick={() => setCaseSensitive((c) => !c)}
           >
@@ -336,9 +336,9 @@ export function ArtifactEditor({
       <div className="flex min-h-0 flex-1">
         {outlineOpen && (
           <nav className="w-56 shrink-0 overflow-y-auto border-r bg-muted/20 p-2" aria-label="Índice del documento">
-            <p className="px-1 pb-1 text-2xs font-semibold uppercase text-muted-foreground">Índice</p>
+            <p className="px-1 pb-1 text-xs font-semibold uppercase text-muted-foreground">Índice</p>
             {outline.length === 0 ? (
-              <p className="px-1 text-2xs text-muted-foreground">
+              <p className="px-1 text-xs text-muted-foreground">
                 Sin encabezados. Usá <span className="font-mono">##</span> para dividir el documento.
               </p>
             ) : (
@@ -388,7 +388,7 @@ export function ArtifactEditor({
       </div>
 
       {/* Estado del documento */}
-      <div className="flex flex-wrap items-center gap-3 border-t bg-muted/30 px-3 py-1 text-2xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-3 border-t bg-muted/30 px-3 py-1 text-xs text-muted-foreground">
         <span>
           {stats.words} palabras · {stats.chars} caracteres · {stats.lines} líneas · {stats.headings} encabezados
         </span>

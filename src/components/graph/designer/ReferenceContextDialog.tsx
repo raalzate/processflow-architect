@@ -18,12 +18,16 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useReference } from "@/context/ReferenceContext";
 import { ACCEPTED_REFERENCE_TYPES } from "@/lib/pdf-text";
-import { FileText, Upload, Trash2, Loader2, ClipboardPaste, Library } from "lucide-react";
+import { IconoDeContexto } from "@/components/ai-panel/ContextPicker";
+import { nombreRecurso } from "@/lib/context-resources";
+import { capacidadesHost } from "@/lib/host-bridge";
+import { FilePlus, FileText, FolderPlus, Upload, Trash2, Loader2, ClipboardPaste, Library } from "lucide-react";
 
 /**
- * Documentos de referencia del proyecto. Sirven de contexto para las SUGERENCIAS
- * de la IA local en el diseñador (nombres, descripciones, tipos, etiquetas).
- * No tiene relación con el chat del agente.
+ * Contexto de referencia del proyecto: carpetas y archivos del equipo, y textos
+ * pegados. Los agentes lo leen sólo cuando se los llama desde su chat; los textos
+ * además alimentan los botones «Sugerir». Sin selector nativo (edición web) queda
+ * la subida de archivos.
  */
 export function ReferenceContextDialog({
   open,
@@ -32,7 +36,8 @@ export function ReferenceContextDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
-  const { docs, addFiles, addText, removeDoc, clear } = useReference();
+  const { docs, addFiles, addText, removeDoc, clear, recursos, agregarRecursos, quitarRecurso } = useReference();
+  const enDisco = capacidadesHost().contextoLocal;
   const [busy, setBusy] = useState(false);
   const [pasteName, setPasteName] = useState("");
   const [pasteText, setPasteText] = useState("");
@@ -66,15 +71,53 @@ export function ReferenceContextDialog({
             <Library className="w-5 h-5 text-primary" /> Contexto de referencia
           </DialogTitle>
           <DialogDescription>
-            Sube o pega documentos del dominio (glosarios, actas, requisitos, PDF).
-            La IA los usará como referencia al <strong>Sugerir</strong> nombres,
-            descripciones, tipos y etiquetas en el lienzo, y el agente{" "}
-            <strong>Constructor</strong> los lee al proponer y corregir diagramas.
+            Material para complementar un pedido. Los agentes lo leen sólo si lo llamás
+            en el chat con <strong>@</strong> o desde el botón de contexto.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5 py-2">
-          {/* Subida de archivos */}
+          {/* Carpetas y archivos del equipo: se guarda la ruta y se leen al usarlos. */}
+          {enDisco ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void agregarRecursos("carpeta")}>
+                  <FolderPlus className="h-4 w-4" /> {accion("agregar", "carpeta")}
+                </Button>
+                <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void agregarRecursos("archivo")}>
+                  <FilePlus className="h-4 w-4" /> {accion("agregar", "archivos")}
+                </Button>
+              </div>
+              {recursos.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Todavía no hay carpetas ni archivos.</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {recursos.map((r) => (
+                    <li key={r.ruta} className="flex items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5">
+                      <IconoDeContexto tipo={r.tipo} />
+                      <span className="shrink-0 text-sm">{nombreRecurso(r.ruta)}</span>
+                      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={r.ruta}>
+                        {r.ruta}
+                      </span>
+                      <IconAction
+                        variant="ghost"
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                        onClick={() => quitarRecurso(r.ruta)}
+                        label={`${accion("quitar")} ${nombreRecurso(r.ruta)} del contexto`}
+                        icon={<Trash2 className="h-3.5 w-3.5" />}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Son de esta máquina: no viajan con el proyecto ni se modifican. De una carpeta se leen los
+                archivos que tienen que ver con el pedido; las dependencias y los archivos con claves se
+                saltean. Con IA remota o un CLI, lo leído sale de este equipo.
+              </p>
+            </div>
+          ) : (
+          /* Subida de archivos */
           <div
             className="rounded-lg border border-dashed p-4 text-center"
             onDragOver={(e) => e.preventDefault()}
@@ -109,6 +152,7 @@ export function ReferenceContextDialog({
               Admite .txt, .md, .csv, .json y .pdf
             </p>
           </div>
+          )}
 
           {/* Pegar texto */}
           <div className="space-y-2">
@@ -137,7 +181,7 @@ export function ReferenceContextDialog({
           <div className="border-t pt-3">
             <div className="mb-2 flex items-center justify-between">
               <Label className="text-sm font-semibold">
-                Documentos{" "}
+                Textos{" "}
                 <Badge variant="secondary" className="ml-1">
                   {docs.length}
                 </Badge>
@@ -147,14 +191,14 @@ export function ReferenceContextDialog({
                   variant="ghost"
                   className="h-7 w-7 text-destructive"
                   onClick={clear}
-                  label={accion("quitar", "todos los documentos")}
+                  label={accion("quitar", "todos los textos")}
                   icon={<Trash2 className="h-3.5 w-3.5" />}
                 />
               )}
             </div>
             {docs.length === 0 ? (
-              <p className="text-xs italic text-muted-foreground">
-                Sin documentos de referencia todavía.
+              <p className="text-sm text-muted-foreground">
+                Sin textos todavía.
               </p>
             ) : (
               <ul className="space-y-1.5">
@@ -167,7 +211,7 @@ export function ReferenceContextDialog({
                     <span className="min-w-0 flex-1 truncate text-sm" title={d.name}>
                       {d.name}
                     </span>
-                    <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                       {d.chars.toLocaleString()} car.
                     </span>
                     <button
@@ -182,9 +226,9 @@ export function ReferenceContextDialog({
               </ul>
             )}
             {totalChars > 0 && (
-              <p className="mt-2 text-2xs text-muted-foreground">
-                Total: {totalChars.toLocaleString()} caracteres. La IA usa hasta ~12&nbsp;000
-                como referencia (se recorta el excedente).
+              <p className="mt-2 text-xs text-muted-foreground">
+                Total: {totalChars.toLocaleString()} caracteres. «Sugerir» usa hasta ~12&nbsp;000
+                (se recorta el excedente).
               </p>
             )}
           </div>

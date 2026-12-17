@@ -427,6 +427,15 @@ describe("elementChatTask", () => {
     expect(sinBase).not.toMatch(/ruta base/);
   });
 
+  it("el contexto llamado entra al prompt; sin llamar nada, no hay sección", () => {
+    const documentos = [{ name: "repo/src/a.ts", text: "const a = 1;", origen: "referencia" as const }];
+    const { prompt } = elementChatTask.buildPrompt!({ ...base, documentos });
+    expect(prompt).toContain("repo/src/a.ts");
+    expect(prompt).toContain("const a = 1;");
+    expect(prompt).toContain("CONTEXTO DE REFERENCIA (complementa el pedido");
+    expect(elementChatTask.buildPrompt!({ ...base, documentos: [] }).prompt).not.toContain("CONTEXTO DE REFERENCIA");
+  });
+
   it("sin ficha dice que falta en vez de dejar huecos", () => {
     const { prompt } = elementChatTask.buildPrompt!(base);
     expect(prompt).toContain("(sin descripción)");

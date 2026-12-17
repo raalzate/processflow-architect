@@ -243,7 +243,7 @@ export function ArtifactViewerDialog({
                 {revisionLabel(artifact)}
               </span>
             )}
-            {sucio && <span className="text-2xs font-normal text-warning">· sin guardar</span>}
+            {sucio && <span className="text-xs font-normal text-warning">· sin guardar</span>}
           </DialogTitle>
         </DialogHeader>
 
@@ -296,16 +296,16 @@ export function ArtifactViewerDialog({
 
         {/* Borrador de una sesión anterior */}
         {!editing && rescate && (
-          <div className="flex flex-wrap items-center gap-2 border-b bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground">
+          <div className="flex flex-wrap items-center gap-2 border-b bg-warning-surface px-3 py-1.5 text-xs text-warning-foreground">
             <RotateCcw className="h-3.5 w-3.5 text-warning" />
             <span>Hay una edición sin guardar de este artefacto.</span>
-            <Button variant="secondary" size="sm" className="h-6 text-2xs" onClick={() => editar(rescate)}>
+            <Button variant="secondary" size="sm" className="h-6 text-xs" onClick={() => editar(rescate)}>
               Recuperar
             </Button>
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 text-2xs"
+              className="h-6 text-xs"
               onClick={() => {
                 if (artifact) clearDraft(claveBorrador(artifact.id));
                 setRescate(null);

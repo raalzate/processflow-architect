@@ -207,7 +207,7 @@ import {
 } from "@/components/ui/select";
 import { useGraphContext } from "@/context/GraphContext";
 import { fuenteDelElemento, resolveCita, type SourceDoc } from "@/lib/source-docs";
-import { guardarRutaBase, leerRutaBase } from "@/lib/source-base";
+import { mismaRuta, nombreRecurso } from "@/lib/context-resources";
 import { cajaBajoPunto, sustituirTipo } from "@/lib/replace-on-drop";
 import {
   attachElementDoc,
@@ -1420,14 +1420,14 @@ const EditNodeDialog: React.FC<{
   onEnfocar?: (id: string) => void;
   /** ¿Hay foco activo? Lo consulta Escape para no cerrar la ficha con él. */
   focoActivo?: () => boolean;
-  /** Ruta base de las fuentes del proyecto en esta máquina (#670). */
-  rutaBase?: string;
-}> = ({ node, nodes, links, elementTypes, notation, subViews, onOpenSubView, onCreateSubView, referencia, sourceDocs, onClose, onSave, onCreateNext, projectName, onEnfocar, focoActivo, rutaBase }) => {
+}> = ({ node, nodes, links, elementTypes, notation, subViews, onOpenSubView, onCreateSubView, referencia, sourceDocs, onClose, onSave, onCreateNext, projectName, onEnfocar, focoActivo }) => {
   // El chat con un agente externo y el botón de entrega dependen de capacidades
   // distintas del host: el CLI y el servidor MCP corren hoy en el proceso main, y
   // una edición web puede tener uno sin el otro.
   // El chat también levanta el servidor MCP para que el agente lea la ficha.
   const host = capacidadesHost();
+  // Entregar la caja a un agente EXTERNO es un pedido explícito: la ruta va siempre.
+  const { rutaBase } = useReference();
   const puedeChatear = host.chatCli && host.mcpServidor;
   const puedeEntregar = host.mcpServidor;
   const [draft, setDraft] = useState<DesignerNode | null>(null);
@@ -1876,7 +1876,6 @@ const EditNodeDialog: React.FC<{
                   outgoing={flujoVecinos.salientes.map((v) => v.nombre)}
                   notation={notation}
                   fuente={fuenteDelElemento(draft)}
-                  rutaBase={rutaBase}
                 />
               </TabsContent>
             )}
@@ -2701,6 +2700,9 @@ const EditLinkDialog: React.FC<{
 // Panel de metadatos (GraphData completo)
 // =============================================================================
 
+/** Radix Select no admite valor vacío. */
+const SIN_CARPETA = "__ninguna";
+
 const csv = (s: string) =>
   s.split(",").map((x) => x.trim()).filter(Boolean);
 
@@ -2712,21 +2714,22 @@ const MetadataDialog: React.FC<{
   /** Notación de la vista: dirige el resumen que sugiere la IA. */
   notation: NotationId;
   onSave: (m: DesignerMeta) => void;
-  /**
-   * Ruta base de las fuentes (#670). No es un metadato del documento: es de esta
-   * máquina y se guarda aparte (ver `source-base.ts`). Ausente → sin campo.
-   */
-  rutaBase?: { valor?: string; guardar: (v: string) => void };
-}> = ({ open, onOpenChange, meta, summary, notation, onSave, rutaBase }) => {
+  onAbrirContexto: () => void;
+}> = ({ open, onOpenChange, meta, summary, notation, onSave, onAbrirContexto }) => {
+  // La carpeta de las fuentes (#670) no es un metadato del documento: es una del
+  // contexto de referencia, de esta máquina, y se guarda aparte.
+  const { recursos, rutaBase, elegirRutaBase } = useReference();
+  const carpetas = recursos.filter((r) => r.tipo === "carpeta");
+  const rutaGuardada = carpetas.find((c) => rutaBase && mismaRuta(c.ruta, rutaBase))?.ruta ?? "";
   const [draft, setDraft] = useState<DesignerMeta>(meta);
-  const [rutaDraft, setRutaDraft] = useState(rutaBase?.valor ?? "");
+  const [rutaDraft, setRutaDraft] = useState(rutaGuardada);
   const { run, busy } = useAi();
   // Vuelta atrás de la sugerencia del Big Picture (#352).
   const [previos, setPrevios] = useState<PreviosIA>(SIN_PREVIOS);
   useEffect(() => {
     if (open) {
       setDraft(meta);
-      setRutaDraft(rutaBase?.valor ?? "");
+      setRutaDraft(rutaGuardada);
       setPrevios(SIN_PREVIOS);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2741,14 +2744,6 @@ const MetadataDialog: React.FC<{
     }
   };
 
-  const updateRm = (i: number, patch: Partial<ReadModel>) =>
-    setDraft((d) => ({
-      ...d,
-      read_models: d.read_models.map((rm, idx) =>
-        idx === i ? { ...rm, ...patch } : rm
-      ),
-    }));
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
@@ -2758,8 +2753,8 @@ const MetadataDialog: React.FC<{
             <AiProvenanceBadge className="ml-1" />
           </DialogTitle>
           <DialogDescription>
-            Información del modelo que no se dibuja en el lienzo: read models,
-            responsables, notas y datos del Big Picture.
+            Información del modelo que no se dibuja en el lienzo: responsables,
+            notas y datos del Big Picture.
           </DialogDescription>
         </DialogHeader>
 
@@ -2841,90 +2836,36 @@ const MetadataDialog: React.FC<{
             />
           </div>
 
-          {rutaBase && (
+          {capacidadesHost().contextoLocal && (
             <div>
-              <Label htmlFor="meta-ruta-base">Ruta base de las fuentes</Label>
-              <Input
-                id="meta-ruta-base"
-                value={rutaDraft}
-                placeholder="/Users/vos/repos/mi-proyecto"
-                onChange={(e) => setRutaDraft(e.target.value)}
-              />
+              <Label htmlFor="meta-ruta-base">Carpeta de las fuentes</Label>
+              {carpetas.length ? (
+                <Select value={rutaDraft || SIN_CARPETA} onValueChange={(v) => setRutaDraft(v === SIN_CARPETA ? "" : v)}>
+                  <SelectTrigger id="meta-ruta-base" title={rutaDraft || undefined}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={SIN_CARPETA}>Ninguna</SelectItem>
+                    {carpetas.map((c) => (
+                      <SelectItem key={c.ruta} value={c.ruta} title={c.ruta}>
+                        {nombreRecurso(c.ruta)} <span className="text-muted-foreground">· {c.ruta}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <div>
+                  <Button id="meta-ruta-base" type="button" variant="outline" size="sm" onClick={onAbrirContexto}>
+                    <Library className="mr-2 h-4 w-4" /> Agregar una carpeta al contexto
+                  </Button>
+                </div>
+              )}
               <p className="mt-1 text-xs text-muted-foreground">
-                Carpeta contra la que se resuelve el campo «Fuente» de cada caja. Se la pasa a los
-                agentes con CLI o API (no al modelo local) y es de esta máquina: no viaja con el proyecto.
+                Una carpeta del contexto de referencia: contra ella se resuelve el campo «Fuente» de cada
+                caja. El agente la usa cuando la llamás en el chat.
               </p>
             </div>
           )}
-
-          <div className="border-t pt-3">
-            <div className="flex items-center justify-between mb-2">
-              <Label className="text-sm font-semibold">Read Models</Label>
-              <IconAction
-                type="button"
-                variant="outline"
-                className="h-8 w-8"
-                label={accion("agregar", "read model")}
-                icon={<Plus className="w-4 h-4" />}
-                onClick={() =>
-                  setDraft((d) => ({
-                    ...d,
-                    read_models: [
-                      ...d.read_models,
-                      { nombre: "", descripcion: "", proyecta: [], ui_policies: [], tecnologias: [] },
-                    ],
-                  }))
-                }
-              />
-            </div>
-            <div className="space-y-3">
-              {draft.read_models.map((rm, i) => (
-                <div key={i} className="border rounded-md p-3 space-y-2 bg-muted/50 relative">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDraft((d) => ({
-                        ...d,
-                        read_models: d.read_models.filter((_, idx) => idx !== i),
-                      }))
-                    }
-                    className="absolute top-2 right-2 text-muted-foreground hover:text-destructive"
-                    title="Eliminar read model"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                  <Input
-                    placeholder="Nombre"
-                    value={rm.nombre}
-                    onChange={(e) => updateRm(i, { nombre: e.target.value })}
-                  />
-                  <Input
-                    placeholder="Descripción"
-                    value={rm.descripcion}
-                    onChange={(e) => updateRm(i, { descripcion: e.target.value })}
-                  />
-                  <Input
-                    placeholder="Proyecta (ids de vistas, separados por comas)"
-                    value={rm.proyecta.join(", ")}
-                    onChange={(e) => updateRm(i, { proyecta: csv(e.target.value) })}
-                  />
-                  <Input
-                    placeholder="UI policies (separadas por comas)"
-                    value={rm.ui_policies.join(", ")}
-                    onChange={(e) => updateRm(i, { ui_policies: csv(e.target.value) })}
-                  />
-                  <Input
-                    placeholder="Tecnologías (separadas por comas)"
-                    value={rm.tecnologias.join(", ")}
-                    onChange={(e) => updateRm(i, { tecnologias: csv(e.target.value) })}
-                  />
-                </div>
-              ))}
-              {draft.read_models.length === 0 && (
-                <p className="text-xs text-muted-foreground italic">Sin read models.</p>
-              )}
-            </div>
-          </div>
         </div>
 
         <DialogFooter>
@@ -2934,7 +2875,7 @@ const MetadataDialog: React.FC<{
           <Button
             onClick={() => {
               onSave(draft);
-              rutaBase?.guardar(rutaDraft);
+              elegirRutaBase(rutaDraft || undefined);
               onOpenChange(false);
             }}
           >
@@ -2970,27 +2911,6 @@ export const ComponentDesigner: React.FC<{
   orgId?: string | null;
 }> = ({ value, onChange, sourceId, notation, notacionesExtra, onNotacionesChange, orgId = null }) => {
   const { currentFileId, savedFiles, handleDesignUpdate, graphData } = useGraphContext();
-  // Ruta base de las fuentes (#670): por proyecto y de esta máquina (localStorage).
-  const [rutaBase, setRutaBase] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    try {
-      setRutaBase(leerRutaBase(window.localStorage, currentFileId));
-    } catch {
-      setRutaBase(undefined);
-    }
-  }, [currentFileId]);
-  const guardarRuta = useCallback(
-    (v: string) => {
-      if (!currentFileId) return;
-      try {
-        guardarRutaBase(window.localStorage, currentFileId, v);
-        setRutaBase(leerRutaBase(window.localStorage, currentFileId));
-      } catch {
-        /* sin almacenamiento: la ruta no se recuerda, nada más */
-      }
-    },
-    [currentFileId]
-  );
   const { views, activeViewId, drillStack, enterView, goToDrill, createView, filters, filtersActive, clearFilters, vinculos } =
     useViews();
   const { referenceText } = useReference();
@@ -4236,6 +4156,9 @@ export const ComponentDesigner: React.FC<{
           setFocoCentro(null);
           return;
         }
+        // Ya lo atendió una capa de encima (un menú o un selector abierto en la
+        // ficha): ese Escape la cierra a ella, no a la ficha con su chat.
+        if (e.defaultPrevented) return;
         // Con la ficha abierta, Escape la CIERRA (ya no hay nada que descartar:
         // se guarda sola). Sin ficha, cancela la conexión o deselecciona.
         if (editorOpenRef.current) {
@@ -6585,7 +6508,6 @@ export const ComponentDesigner: React.FC<{
         projectName={graphData?.nombre_proyecto}
         onEnfocar={enfocarCaja}
         focoActivo={() => !!focoRef.current}
-        rutaBase={rutaBase}
       />
       <EditLinkDialog
         link={editingLink}
@@ -6614,10 +6536,13 @@ export const ComponentDesigner: React.FC<{
           setMeta(m);
           bump();
         }}
-        rutaBase={currentFileId ? { valor: rutaBase, guardar: guardarRuta } : undefined}
+        onAbrirContexto={() => {
+          setMetaOpen(false);
+          setReferenceOpen(true);
+        }}
       />
 
-      {/* Contexto de referencia: documentos que alimentan las sugerencias de IA */}
+      {/* Contexto de referencia: carpetas, archivos y textos que los agentes leen si se los llama */}
       <ReferenceContextDialog open={referenceOpen} onOpenChange={setReferenceOpen} />
 
       {/* Spec 027 · US8: la IA propone hechos desde un documento fuente; el humano elige. */}

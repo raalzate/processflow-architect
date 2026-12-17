@@ -29,7 +29,7 @@ export function borrowedKeys(keys: readonly string[], fileId: string): string[] 
 }
 
 /** Mapas globales indexados por proyecto: se les quita la entrada, no la clave entera. */
-const PROJECT_MAPS = ["source_base_by_project"];
+const PROJECT_MAPS = ["source_base_by_project", "context_paths_by_project"];
 
 export function purgeBorrowedStorage(store: KeyValueStore, fileId: string): string[] {
   const keys: string[] = [];
