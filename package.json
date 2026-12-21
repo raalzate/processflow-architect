@@ -86,7 +86,7 @@
     "mermaid": "^12.4.1",
     "next": "^15.5.29",
     "pdfjs-dist": "^6.5.438",
-    "puppeteer": "^25.16.0",
+    "puppeteer": "^26.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.93.0",
